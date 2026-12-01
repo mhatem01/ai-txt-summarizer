@@ -3,8 +3,8 @@
  * Domain: Engineering and Technology
  * Focus: Applied Mathematics and Artificial Intelligence
  * Field: Computer and Data Science
- * Created by: MOHAMED HATEM MOHAMED ABDELAZIZ MOHAMED 
- *           & EBRAHIM MOHAMED EBRAHIM HAMADA RASAD
+ * Created by: MOHAMED HATEM MOHAMED 
+ *           & EBRAHIM MOHAMED RASAD
  * -------------------------------------------------------- */
 
 import { GoogleGenAI } from "@google/genai";
@@ -217,7 +217,7 @@ function App() {
           <div className="space-y-4 my-8">
             <div className="p-5 bg-base-100 shadow-md border-l-4 border-purple-600 rounded-r-xl border border-base-200">
               <h2 className="font-bold text-purple-600 text-lg">
-                MOHAMED HATEM MOHAMED ABDELAZIZ MOHAMED
+                MOHAMED HATEM MOHAMED
               </h2>
               <p className="text-sm text-base-content/70 mt-1">
                 Systems Architecture & Backend Security Core
@@ -226,7 +226,7 @@ function App() {
 
             <div className="p-5 bg-base-100 shadow-md border-l-4 border-blue-600 rounded-r-xl border border-base-200">
               <h2 className="font-bold text-blue-600 text-lg">
-                EBRAHIM MOHAMED EBRAHIM HAMADA RASAD
+                EBRAHIM MOHAMED RASAD
               </h2>
               <p className="text-sm text-base-content/70 mt-1">
                 User Interface Integration & API Data Handlers
