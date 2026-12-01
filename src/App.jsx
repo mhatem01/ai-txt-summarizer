@@ -1,10 +1,7 @@
 /* --------------------------------------------------------
- * Core Frontend Service
- * Domain: Engineering and Technology
- * Focus: Applied Mathematics and Artificial Intelligence
- * Field: Computer and Data Science
- * Created by: MOHAMED HATEM MOHAMED 
- *           & EBRAHIM MOHAMED RASAD
+           The Ingenium Core Team
+ Created by: MOHAMED HATEM MOHAMED 
+           & EBRAHIM MOHAMED RASAD
  * -------------------------------------------------------- */
 
 import { GoogleGenAI } from "@google/genai";
@@ -204,12 +201,12 @@ function App() {
             </h1>
             <div className="bg-purple-900 p-5 rounded-xl max-w-md mx-auto text-left border border-purple-950 shadow-inner">
               <div className="flex items-center gap-2 text-purple-200 font-bold mb-3">
-                <span className="text-base">🌐</span> Project Technical Foundation:
+                <span className="text-base"> 🚀</span> Core Capabilities & Focus:
               </div>
               <ul className="list-disc list-inside text-sm text-purple-100 font-semibold space-y-2 pl-2">
-                <li>Engineering and Technology</li>
-                <li>Applied Mathematics and Artificial Intelligence</li>
-                <li>Computer and Data Science</li>
+                <li>Web Application Development</li>
+                <li>Generative AI Integration</li>
+                <li>User Experience & Interface Design</li>
               </ul>
             </div>
           </div>
