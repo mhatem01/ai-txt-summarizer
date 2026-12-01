@@ -2,6 +2,7 @@
              The Ingenium Core Team
  Created by: MOHAMED HATEM  MOHAMED 
            & EBRAHIM MOHAMED  RASAD
+           & Malak Walid    Elmansy
  * -------------------------------------------------------- */
 
 import { GoogleGenAI } from "@google/genai";
