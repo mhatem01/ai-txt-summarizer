@@ -220,7 +220,7 @@ function App() {
                 MOHAMED HATEM MOHAMED
               </h2>
               <p className="text-sm text-base-content/70 mt-1">
-                Systems Architecture & Backend Security Core
+                Backend Engineer & API Integration
               </p>
             </div>
 
@@ -229,7 +229,7 @@ function App() {
                 EBRAHIM MOHAMED RASAD
               </h2>
               <p className="text-sm text-base-content/70 mt-1">
-                User Interface Integration & API Data Handlers
+                Frontend Developer
               </p>
             </div>
           </div>
