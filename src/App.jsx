@@ -1,7 +1,7 @@
 /* --------------------------------------------------------
-           The Ingenium Core Team
- Created by: MOHAMED HATEM MOHAMED 
-           & EBRAHIM MOHAMED RASAD
+             The Ingenium Core Team
+ Created by: MOHAMED HATEM  MOHAMED 
+           & EBRAHIM MOHAMED  RASAD
  * -------------------------------------------------------- */
 
 import { GoogleGenAI } from "@google/genai";
