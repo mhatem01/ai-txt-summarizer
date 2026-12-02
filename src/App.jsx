@@ -29,7 +29,6 @@ const ANIMATED_TITLES = [
   "AI Smart Summarizer",
   "Vision & Document Reader",
   "Lecture & PDF Assistant",
-  "Smart Passport & ID Scanner",
 ];
 
 function App() {
@@ -37,13 +36,12 @@ function App() {
   const [summary, setSummary] = useState("");
   const [loading, setLoading] = useState(false);
   const [fileLoading, setFileLoading] = useState(false);
-  const [uploadedFile, setUploadedFile] = useState(null); // { name, type, size, base64, previewUrl }
+  const [uploadedFile, setUploadedFile] = useState(null);
   const [error, setError] = useState(null);
   const [copied, setCopied] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [showTeamPage, setShowTeamPage] = useState(false);
 
-  // Typewriter animation state
   const [titleIndex, setTitleIndex] = useState(0);
   const [displayedTitle, setDisplayedTitle] = useState("");
   const [isDeleting, setIsDeleting] = useState(false);
@@ -52,7 +50,7 @@ function App() {
 
   useEffect(() => {
     const currentFullTitle = ANIMATED_TITLES[titleIndex];
-    const typingSpeed = isDeleting ? 40 : 85;
+    const typingSpeed = isDeleting ? 45 : 85;
 
     const timer = setTimeout(() => {
       if (!isDeleting && displayedTitle.length < currentFullTitle.length) {
@@ -98,23 +96,21 @@ function App() {
     return count === 1 ? singular : plural;
   };
 
-  const formatBytes = (bytes) => {
-    if (!bytes) return "0 KB";
-    const k = 1024;
-    const sizes = ["Bytes", "KB", "MB"];
-    const i = Math.floor(Math.log(bytes) / Math.log(k));
-    return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + " " + sizes[i];
+  const formatFileSize = (bytes) => {
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
   };
 
-  const fileToBase64 = (file) => {
+  const readFileAsBase64 = (file) => {
     return new Promise((resolve, reject) => {
       const reader = new FileReader();
       reader.onload = () => {
-        const result = reader.result;
-        const base64String = result.split(",")[1];
-        resolve(base64String);
+        const result = reader.result || "";
+        const base64Data = result.includes(",") ? result.split(",")[1] : result;
+        resolve(base64Data);
       };
-      reader.onerror = (err) => reject(err);
+      reader.onerror = reject;
       reader.readAsDataURL(file);
     });
   };
@@ -128,20 +124,11 @@ function App() {
 
     try {
       const lowerName = file.name.toLowerCase();
-      const mimeType = file.type;
-
-      // 20 MB limit check for inline multimodal data
-      if (file.size > 20 * 1024 * 1024) {
-        setError("File size exceeds 20MB limit. Please upload a smaller file.");
-        setFileLoading(false);
-        return;
-      }
 
       if (
-        mimeType === "text/plain" ||
+        file.type === "text/plain" ||
         lowerName.endsWith(".txt") ||
-        lowerName.endsWith(".md") ||
-        lowerName.endsWith(".csv")
+        lowerName.endsWith(".md")
       ) {
         const content = await file.text();
         if (!content.trim()) {
@@ -151,44 +138,42 @@ function App() {
           setUploadedFile(null);
         }
       } else if (
-        mimeType === "application/pdf" ||
+        file.type === "application/pdf" ||
         lowerName.endsWith(".pdf") ||
-        mimeType.startsWith("image/") ||
+        file.type.startsWith("image/") ||
         lowerName.endsWith(".png") ||
         lowerName.endsWith(".jpg") ||
         lowerName.endsWith(".jpeg") ||
         lowerName.endsWith(".webp")
       ) {
-        const resolvedMime =
-          mimeType ||
-          (lowerName.endsWith(".pdf")
-            ? "application/pdf"
-            : lowerName.endsWith(".png")
-            ? "image/png"
-            : lowerName.endsWith(".webp")
-            ? "image/webp"
-            : "image/jpeg");
+        if (file.size > 20 * 1024 * 1024) {
+          setError("File size exceeds 20 MB. Please upload a smaller file.");
+          return;
+        }
 
-        const base64 = await fileToBase64(file);
-        const previewUrl = resolvedMime.startsWith("image/")
+        const base64 = await readFileAsBase64(file);
+        const mimeType =
+          file.type ||
+          (lowerName.endsWith(".pdf") ? "application/pdf" : "image/jpeg");
+        const previewUrl = mimeType.startsWith("image/")
           ? URL.createObjectURL(file)
           : null;
 
         setUploadedFile({
           name: file.name,
-          type: resolvedMime,
-          size: file.size,
+          size: formatFileSize(file.size),
+          mimeType,
           base64,
           previewUrl,
         });
       } else {
         setError(
-          "Unsupported format. Please upload PDF, Image (JPG/PNG/WEBP), or TXT files."
+          "Unsupported format. Please upload a PDF, Image (JPG/PNG/WEBP), or TXT file."
         );
       }
     } catch (err) {
       console.error("File upload error:", err);
-      setError(`Failed to load file: ${err.message || "Please try again."}`);
+      setError("Failed to load the selected file. Please try again.");
     } finally {
       setFileLoading(false);
       if (fileInputRef.current) {
@@ -216,19 +201,17 @@ function App() {
   };
 
   const cleanMarkdown = (rawText) => {
-    return rawText.replace(/\*\*/g, "").replace(/##+/g, "").trim();
+    return rawText
+      .replace(/\*\*/g, "")
+      .replace(/##+/g, "")
+      .trim();
   };
 
-  const analyzeAndSummarize = async () => {
-    if (!text.trim() && !uploadedFile) {
-      setError("Please enter text or upload an image/PDF file first.");
-      return;
-    }
+  const analyzeOrSummarize = async () => {
+    const trimmedText = text.trim();
 
-    if (!uploadedFile && text.trim().length < 50) {
-      setError(
-        "Text is too short to summarize. Please enter at least 50 characters or upload a document/image."
-      );
+    if (!uploadedFile && !trimmedText) {
+      setError("Please enter text or upload an image/PDF file first.");
       return;
     }
 
@@ -253,40 +236,32 @@ function App() {
         "gemini-3.5-flash",
         "gemini-4-hydrogen",
       ];
-      let success = false;
-      let errorsList = [];
 
-      const arabicInput = isArabic(text);
-      let promptInstruction = "";
+      let contentsPayload;
 
       if (uploadedFile) {
-        if (text.trim()) {
-          promptInstruction = arabicInput
-            ? `نفّذ الطلب التالي بدقة بناءً على المستند أو الصورة المرفقة، وبدون استخدام علامات النجمات (**) أو رموز الماركدون:\n${text.trim()}`
-            : `Fulfill the following instruction accurately based on the attached image or document, without using markdown asterisks (**) or hashtags:\n${text.trim()}`;
+        const parts = [
+          {
+            inlineData: {
+              data: uploadedFile.base64,
+              mimeType: uploadedFile.mimeType,
+            },
+          },
+        ];
+
+        if (trimmedText) {
+          parts.push({ text: trimmedText });
         } else {
-          promptInstruction =
-            "Inspect and analyze the attached image or document thoroughly. If it is an official document (such as a passport, ID, certificate, or form), extract all key fields and details clearly in a structured list. If it is a lecture, article, or study material, summarize its core concepts and key points clearly in the same language as the document (Arabic or English). Do not use markdown asterisks (**) or hashtags.";
+          parts.push({ text: "Analyze and summarize this file." });
         }
+
+        contentsPayload = [{ role: "user", parts }];
       } else {
-        promptInstruction = arabicInput
-          ? "لخّص النص التالي بأسلوب واضح ومختصر باللغة العربية وبدون استخدام علامات النجمات (**) أو رموز الماركدون:\n\n" +
-            text
-          : "Provide a concise, clear summary of the following text without using markdown asterisks (**) or hashtags:\n\n" +
-            text;
+        contentsPayload = trimmedText;
       }
 
-      const contentsPayload = uploadedFile
-        ? [
-            {
-              inlineData: {
-                mimeType: uploadedFile.type,
-                data: uploadedFile.base64,
-              },
-            },
-            promptInstruction,
-          ]
-        : promptInstruction;
+      let success = false;
+      let errorsList = [];
 
       for (const modelName of models) {
         try {
@@ -340,14 +315,8 @@ function App() {
     const utterance = new SpeechSynthesisUtterance(summary);
     utterance.lang = isArabic(summary) ? "ar-SA" : "en-US";
 
-    utterance.onend = () => {
-      setIsSpeaking(false);
-    };
-
-    utterance.onerror = (event) => {
-      console.error("SpeechSynthesisUtterance error", event);
-      setIsSpeaking(false);
-    };
+    utterance.onend = () => setIsSpeaking(false);
+    utterance.onerror = () => setIsSpeaking(false);
 
     setIsSpeaking(true);
     window.speechSynthesis.speak(utterance);
@@ -369,76 +338,45 @@ function App() {
     setCopied(false);
   };
 
-  const customStyles = `
-    @property --border-angle {
-      syntax: "<angle>";
-      inherits: true;
-      initial-value: 0deg;
-    }
-
-    @keyframes borderSpin {
-      0% {
-        --border-angle: 0deg;
+  const customStyles = (
+    <style>{`
+      @keyframes spinGlow {
+        0% { transform: rotate(0deg); }
+        100% { transform: rotate(360deg); }
       }
-      100% {
-        --border-angle: 360deg;
+      @keyframes auraPulse {
+        0%, 100% { box-shadow: 0 0 25px rgba(147, 51, 234, 0.25), 0 0 45px rgba(59, 130, 246, 0.2); }
+        50% { box-shadow: 0 0 38px rgba(236, 72, 153, 0.35), 0 0 60px rgba(147, 51, 234, 0.3); }
       }
-    }
-
-    @keyframes softAuraBreath {
-      0%, 100% {
-        box-shadow: 0 0 24px -4px rgba(147, 51, 234, 0.35), 0 0 48px -8px rgba(59, 130, 246, 0.25);
+      .glowing-border-wrapper {
+        position: relative;
+        padding: 3px;
+        border-radius: 1.25rem;
+        overflow: hidden;
+        animation: auraPulse 4s ease-in-out infinite;
       }
-      50% {
-        box-shadow: 0 0 36px 0px rgba(147, 51, 234, 0.5), 0 0 64px -4px rgba(236, 72, 153, 0.35);
+      .glowing-border-wrapper::before {
+        content: "";
+        position: absolute;
+        inset: -50%;
+        background: conic-gradient(
+          from 0deg,
+          #9333ea,
+          #3b82f6,
+          #ec4899,
+          #8b5cf6,
+          #9333ea
+        );
+        animation: spinGlow 5s linear infinite;
+        z-index: 0;
       }
-    }
-
-    @keyframes fadeInUp {
-      from {
-        opacity: 0;
-        transform: translateY(16px);
+      .glowing-inner-card {
+        position: relative;
+        z-index: 1;
+        border-radius: 1.1rem;
       }
-      to {
-        opacity: 1;
-        transform: translateY(0);
-      }
-    }
-
-    @keyframes scanShimmer {
-      0% {
-        background-position: -200% 0;
-      }
-      100% {
-        background-position: 200% 0;
-      }
-    }
-
-    .glowing-border-wrapper {
-      position: relative;
-      border-radius: 1.25rem;
-      padding: 3px;
-      background: conic-gradient(
-        from var(--border-angle),
-        #9333ea 0%,
-        #3b82f6 25%,
-        #ec4899 50%,
-        #6366f1 75%,
-        #9333ea 100%
-      );
-      animation: borderSpin 4.5s linear infinite, softAuraBreath 4s ease-in-out infinite;
-    }
-
-    .animate-fade-in-up {
-      animation: fadeInUp 0.55s ease-out forwards;
-    }
-
-    .animate-scan-bar {
-      background: linear-gradient(90deg, #9333ea, #3b82f6, #ec4899, #9333ea);
-      background-size: 200% 100%;
-      animation: scanShimmer 1.8s linear infinite;
-    }
-  `;
+    `}</style>
+  );
 
   if (showTeamPage) {
     return (
@@ -446,9 +384,9 @@ function App() {
         data-theme="light"
         className="min-h-screen bg-gradient-to-br from-purple-100 via-blue-100 to-pink-100 flex items-center justify-center p-4"
       >
-        <style>{customStyles}</style>
-        <div className="glowing-border-wrapper max-w-3xl w-full animate-fade-in-up">
-          <div className="card bg-base-100 w-full p-8 rounded-[1.1rem]">
+        {customStyles}
+        <div className="glowing-border-wrapper max-w-3xl w-full">
+          <div className="card bg-base-100 shadow-2xl w-full p-8 glowing-inner-card">
             <div className="text-center mb-6">
               <h1 className="text-3xl font-bold bg-gradient-to-r from-purple-600 to-blue-600 bg-clip-text text-transparent mb-4 flex items-center justify-center gap-2">
                 <HiUsers className="text-purple-600" /> The Ingenium Core Team
@@ -459,7 +397,7 @@ function App() {
                 </div>
                 <ul className="list-disc list-inside text-sm text-purple-100 font-semibold space-y-2 pl-2">
                   <li>Web Application Development</li>
-                  <li>Multimodal Generative AI & Vision Integration</li>
+                  <li>Multimodal AI & Vision Integration</li>
                   <li>User Experience & Interface Design</li>
                 </ul>
               </div>
@@ -476,7 +414,7 @@ function App() {
                   </span>
                 </div>
                 <p className="text-sm text-purple-950/80 font-medium mt-1">
-                  Project Lead, Backend Architecture & Multimodal AI Integration
+                  Project Lead, Backend Architecture & AI Systems Integration
                 </p>
               </div>
 
@@ -518,28 +456,28 @@ function App() {
       data-theme="light"
       className="min-h-screen bg-gradient-to-br from-purple-100 via-blue-100 to-pink-100"
     >
-      <style>{customStyles}</style>
+      {customStyles}
       <div className="container mx-auto px-4 py-12">
         <div className="text-center mb-10">
-          <h1 className="text-3xl sm:text-4xl md:text-5xl lg:text-6xl font-bold bg-gradient-to-r from-purple-600 to-blue-600 bg-clip-text text-transparent flex items-center justify-center gap-3 min-h-[3.5rem] md:min-h-[4.5rem]">
-            <IoSparkles className="text-purple-600 shrink-0 animate-pulse" />
+          <h1 className="text-3xl sm:text-4xl md:text-5xl lg:text-6xl font-bold bg-gradient-to-r from-purple-600 to-blue-600 bg-clip-text text-transparent flex items-center justify-center gap-3 min-h-[4rem]">
+            <IoSparkles className="text-purple-600 shrink-0" />
             <span>
               {displayedTitle}
-              <span className="inline-block w-1 h-8 md:h-12 bg-purple-600 ml-1 align-middle animate-ping"></span>
+              <span className="animate-pulse text-purple-500">|</span>
             </span>
           </h1>
         </div>
 
-        <div className="glowing-border-wrapper max-w-5xl mx-auto animate-fade-in-up">
-          <div className="card bg-base-100 w-full rounded-[1.1rem]">
+        <div className="glowing-border-wrapper max-w-5xl mx-auto">
+          <div className="card bg-base-100 shadow-2xl w-full glowing-inner-card">
             <div className="card-body p-6 md:p-8">
               <div className="mb-6">
                 <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-3 mb-3">
                   <label className="text-lg font-bold flex items-center gap-2 text-base-content">
-                    <HiPencilAlt className="text-purple-600 w-5 h-5" />{" "}
+                    <HiPencilAlt className="text-purple-600 w-5 h-5" />
                     {uploadedFile
                       ? "Custom Instruction (Optional)"
-                      : "Enter Text or Upload Image / PDF"}
+                      : "Enter Text or Upload Document"}
                   </label>
 
                   <div className="flex flex-wrap gap-2">
@@ -547,7 +485,7 @@ function App() {
                       type="file"
                       ref={fileInputRef}
                       onChange={handleFileUpload}
-                      accept=".pdf,.txt,.md,.csv,.png,.jpg,.jpeg,.webp,application/pdf,text/plain,image/*"
+                      accept=".pdf,.txt,.md,.png,.jpg,.jpeg,.webp,application/pdf,text/plain,image/*"
                       className="hidden"
                     />
 
@@ -587,36 +525,35 @@ function App() {
                 </div>
 
                 {uploadedFile && (
-                  <div className="mb-4 p-4 bg-gradient-to-r from-purple-50 to-blue-50 border border-purple-200 rounded-xl flex items-center justify-between gap-4 shadow-sm animate-fade-in-up">
+                  <div className="mb-4 p-3 bg-purple-50 border border-purple-200 rounded-xl flex items-center justify-between gap-3">
                     <div className="flex items-center gap-3 overflow-hidden">
                       {uploadedFile.previewUrl ? (
                         <img
                           src={uploadedFile.previewUrl}
-                          alt="Uploaded preview"
-                          className="w-16 h-16 object-cover rounded-lg border border-purple-300 shrink-0 shadow-sm"
+                          alt="Preview"
+                          className="w-12 h-12 object-cover rounded-lg border border-purple-300 shrink-0"
                         />
                       ) : (
-                        <div className="w-14 h-14 rounded-lg bg-purple-600 text-white flex items-center justify-center shrink-0 shadow-sm">
-                          <HiDocumentText className="w-8 h-8" />
+                        <div className="w-12 h-12 rounded-lg bg-purple-600 text-white flex items-center justify-center shrink-0">
+                          <HiDocumentText className="w-6 h-6" />
                         </div>
                       )}
                       <div className="overflow-hidden">
-                        <p className="font-bold text-purple-950 truncate">
+                        <p className="font-bold text-purple-900 text-sm truncate">
                           {uploadedFile.name}
                         </p>
-                        <p className="text-xs text-purple-700 font-medium mt-0.5">
-                          Ready for Smart AI Vision Analysis •{" "}
-                          {formatBytes(uploadedFile.size)}
+                        <p className="text-xs text-purple-600 font-medium">
+                          Ready for Smart AI Vision Analysis • {uploadedFile.size}
                         </p>
                       </div>
                     </div>
 
                     <button
                       onClick={removeUploadedFile}
-                      className="btn btn-sm btn-circle btn-ghost text-error hover:bg-error/10 shrink-0"
+                      className="btn btn-ghost btn-xs btn-circle text-error"
                       title="Remove file"
                     >
-                      <HiX className="w-5 h-5" />
+                      <HiX className="w-4 h-4" />
                     </button>
                   </div>
                 )}
@@ -625,8 +562,8 @@ function App() {
                   className="textarea textarea-bordered w-full h-44 text-base focus:outline-none focus:border-purple-500"
                   placeholder={
                     uploadedFile
-                      ? "Optional: Write a specific question or instruction (e.g., 'Extract passport details', 'Summarize this lecture in Arabic') — or leave blank for automatic smart analysis..."
-                      : "Paste your article here, or upload an image (passport, ID, handwritten notes) or PDF lecture..."
+                      ? "Optional: Type your request about the uploaded file..."
+                      : "Paste your text here, or upload a PDF, image, or TXT file..."
                   }
                   value={text}
                   onChange={(e) => setText(e.target.value)}
@@ -645,46 +582,35 @@ function App() {
               </div>
 
               {error && (
-                <div className="alert alert-error mb-6 shadow-md animate-fade-in-up">
+                <div className="alert alert-error mb-6 shadow-md">
                   <HiExclamationCircle className="w-6 h-6 shrink-0" />
                   <span>{error}</span>
                 </div>
               )}
 
               <button
-                onClick={analyzeAndSummarize}
+                onClick={analyzeOrSummarize}
                 disabled={loading || fileLoading || (!text.trim() && !uploadedFile)}
                 className="btn btn-primary w-full text-lg bg-gradient-to-r from-purple-600 to-blue-600 border-none hover:from-purple-700 hover:to-blue-700 text-white shadow-lg"
               >
                 {loading ? (
                   <>
                     <span className="loading loading-spinner loading-md"></span>
-                    {uploadedFile
-                      ? "Inspecting & Analyzing File..."
-                      : "Summarizing..."}
+                    Analyzing...
                   </>
                 ) : (
                   <>
                     <IoSparkles className="w-5 h-5" />{" "}
-                    {uploadedFile
-                      ? "Inspect & Analyze File"
-                      : "Summarize Text"}
+                    {uploadedFile ? "Inspect & Analyze File" : "Summarize Text"}
                   </>
                 )}
               </button>
 
-              {loading && (
-                <div className="mt-4 w-full h-1.5 rounded-full overflow-hidden bg-purple-100">
-                  <div className="w-full h-full animate-scan-bar"></div>
-                </div>
-              )}
-
               {summary && (
-                <div className="mt-8 p-6 bg-purple-50 rounded-xl border border-purple-200 shadow-inner animate-fade-in-up">
+                <div className="mt-8 p-6 bg-purple-50 rounded-xl border border-purple-200 shadow-inner">
                   <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 mb-4">
                     <h2 className="text-xl font-bold text-purple-900 flex items-center gap-2">
-                      <IoSparkles className="text-purple-600" /> AI Analysis &
-                      Summary
+                      <IoSparkles className="text-purple-600" /> AI Analysis & Summary
                     </h2>
                     <div className="flex gap-2">
                       <button
@@ -730,17 +656,17 @@ function App() {
                 </div>
               )}
 
-              <div className="mt-10 pt-6 border-t border-base-200 text-center flex flex-col items-center">
+              <div className="mt-10 pt-6 border-t border-base-200 text-center space-y-2">
                 <button
                   onClick={() => setShowTeamPage(true)}
                   className="btn btn-outline btn-accent btn-sm gap-2"
                 >
                   <HiUsers className="w-4 h-4" /> View Project Team & Details
                 </button>
-                <p className="text-xs font-semibold text-purple-700/80 mt-2.5 flex items-center justify-center gap-1">
-                  <IoSparkles className="w-3.5 h-3.5 text-purple-600" /> Powered by Google Gemini
+                <p className="text-xs font-semibold text-purple-700/80">
+                  ✨ Powered by Google Gemini
                 </p>
-                <p className="text-xs text-base-content/50 mt-2">
+                <p className="text-xs text-base-content/50">
                   All Rights Reserved ©The Ingenium Core Team 2026
                 </p>
               </div>
