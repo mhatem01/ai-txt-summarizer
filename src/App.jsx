@@ -1,8 +1,8 @@
 /* --------------------------------------------------------
              The Ingenium Core Team
- Created by: MOHAMED HATEM  MOHAMED 
-           & EBRAHIM MOHAMED  RASAD
-           & MALAK WALID    ELMANSY
+ Created by: MOHAMED HATEM MOHAMED (TEAM LEADER)
+           & EBRAHIM MOHAMED RASAD
+           & MALAK WALID ELMANSY
  * -------------------------------------------------------- */
 
 import { GoogleGenAI } from "@google/genai";
@@ -28,8 +28,9 @@ function App() {
   const [summary, setSummary] = useState("");
   const [loading, setLoading] = useState(false);
   const [fileLoading, setFileLoading] = useState(false);
+  const [ocrProgress, setOcrProgress] = useState("");
   const [fileName, setFileName] = useState("");
-  const [summaryMode, setSummaryMode] = useState("standard");
+  const [summaryMode, setSummaryMode] = useState("standard"); // 'standard' | 'lecture'
   const [error, setError] = useState(null);
   const [copied, setCopied] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
@@ -64,28 +65,70 @@ function App() {
     return count === 1 ? singular : plural;
   };
 
-  const loadPdfJs = () => {
+  const pasteText = async () => {
+    try {
+      const clipboardText = await navigator.clipboard.readText();
+      setText(clipboardText);
+      setFileName("");
+      setError(null);
+    } catch (err) {
+      console.error("Failed to paste: ", err);
+      setError("Failed to paste text. Please paste it manually using Ctrl+V.");
+    }
+  };
+
+  const loadScript = (src, globalName) => {
     return new Promise((resolve, reject) => {
-      if (window.pdfjsLib) {
-        resolve(window.pdfjsLib);
+      if (window[globalName]) {
+        resolve(window[globalName]);
+        return;
+      }
+      const existingScript = document.querySelector(`script[src="${src}"]`);
+      if (existingScript) {
+        existingScript.addEventListener("load", () => resolve(window[globalName]));
+        existingScript.addEventListener("error", reject);
         return;
       }
       const script = document.createElement("script");
-      script.src =
-        "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js";
-      script.onload = () => {
-        if (window.pdfjsLib) {
-          window.pdfjsLib.GlobalWorkerOptions.workerSrc =
-            "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
-          resolve(window.pdfjsLib);
-        } else {
-          reject(new Error("Failed to initialize PDF reader."));
-        }
-      };
-      script.onerror = () =>
-        reject(new Error("Failed to load PDF reader library."));
-      document.body.appendChild(script);
+      script.src = src;
+      script.onload = () => resolve(window[globalName]);
+      script.onerror = reject;
+      document.head.appendChild(script);
     });
+  };
+
+  const loadPdfJsFromCdn = async () => {
+    const pdfjsLib = await loadScript(
+      "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js",
+      "pdfjsLib"
+    );
+    pdfjsLib.GlobalWorkerOptions.workerSrc =
+      "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+    return pdfjsLib;
+  };
+
+  const loadTesseractFromCdn = async () => {
+    return await loadScript(
+      "https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js",
+      "Tesseract"
+    );
+  };
+
+  const runOcrOnImageSource = async (imageSource, pageLabel = "") => {
+    const Tesseract = await loadTesseractFromCdn();
+    const result = await Tesseract.recognize(imageSource, "ara+eng", {
+      logger: (m) => {
+        if (m.status === "recognizing text") {
+          const pct = Math.round((m.progress || 0) * 100);
+          setOcrProgress(
+            pageLabel
+              ? `Reading scanned text (${pageLabel}): ${pct}%`
+              : `Reading scanned image: ${pct}%`
+          );
+        }
+      },
+    });
+    return result?.data?.text || "";
   };
 
   const handleFileUpload = async (e) => {
@@ -94,76 +137,111 @@ function App() {
 
     setError(null);
     setFileLoading(true);
+    setOcrProgress("");
     setFileName(file.name);
 
     try {
+      const fileType = file.type;
       const lowerName = file.name.toLowerCase();
-      if (
-        file.type === "text/plain" ||
-        lowerName.endsWith(".txt") ||
-        lowerName.endsWith(".md") ||
-        lowerName.endsWith(".csv")
-      ) {
+
+      if (fileType === "text/plain" || lowerName.endsWith(".txt") || lowerName.endsWith(".md")) {
         const content = await file.text();
         if (!content.trim()) {
-          throw new Error("The uploaded text file is empty.");
+          setError("The uploaded text file is empty.");
+        } else {
+          setText(content.trim());
+          setSummaryMode("lecture");
         }
-        setText(content);
-        setSummaryMode("lecture");
-      } else if (
-        file.type === "application/pdf" ||
-        lowerName.endsWith(".pdf")
-      ) {
-        const pdfjsLib = await loadPdfJs();
+      } else if (fileType === "application/pdf" || lowerName.endsWith(".pdf")) {
+        setOcrProgress("Analyzing PDF pages...");
+        const pdfjsLib = await loadPdfJsFromCdn();
         const arrayBuffer = await file.arrayBuffer();
         const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
-        let fullText = "";
 
-        for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
-          const page = await pdf.getPage(pageNum);
+        let extractedText = "";
+        for (let i = 1; i <= pdf.numPages; i++) {
+          const page = await pdf.getPage(i);
           const textContent = await page.getTextContent();
-          const pageText = textContent.items
-            .map((item) => item.str)
-            .join(" ");
-          fullText += pageText + "\n\n";
+          const pageText = textContent.items.map((item) => item.str).join(" ");
+          extractedText += pageText + "\n\n";
         }
 
-        if (!fullText.trim()) {
-          throw new Error(
-            "No readable text found in this PDF (it might be a scanned image)."
-          );
+        if (extractedText.trim().length < 30) {
+          setOcrProgress("Scanned PDF detected! Starting OCR engine (Arabic & English)...");
+          let ocrCombinedText = "";
+          const maxPagesToOcr = Math.min(pdf.numPages, 10);
+
+          for (let i = 1; i <= maxPagesToOcr; i++) {
+            setOcrProgress(`Rendering page ${i} of ${maxPagesToOcr} for OCR...`);
+            const page = await pdf.getPage(i);
+            const viewport = page.getViewport({ scale: 2.0 });
+            const canvas = document.createElement("canvas");
+            const context = canvas.getContext("2d");
+            canvas.height = viewport.height;
+            canvas.width = viewport.width;
+
+            await page.render({ canvasContext: context, viewport }).promise;
+            const pageOcrText = await runOcrOnImageSource(
+              canvas,
+              `Page ${i}/${maxPagesToOcr}`
+            );
+            ocrCombinedText += pageOcrText + "\n\n";
+          }
+
+          if (!ocrCombinedText.trim()) {
+            setError("Could not extract readable text even after OCR scanning.");
+            setFileName("");
+          } else {
+            setText(ocrCombinedText.trim());
+            setSummaryMode("lecture");
+          }
+        } else {
+          setText(extractedText.trim());
+          setSummaryMode("lecture");
         }
-        setText(fullText.trim());
-        setSummaryMode("lecture");
+      } else if (
+        fileType.startsWith("image/") ||
+        lowerName.endsWith(".png") ||
+        lowerName.endsWith(".jpg") ||
+        lowerName.endsWith(".jpeg") ||
+        lowerName.endsWith(".webp")
+      ) {
+        setOcrProgress("Scanning image text (Arabic & English)...");
+        const imageText = await runOcrOnImageSource(file);
+        if (!imageText.trim()) {
+          setError("No readable text detected in this image.");
+          setFileName("");
+        } else {
+          setText(imageText.trim());
+          setSummaryMode("lecture");
+        }
       } else {
-        throw new Error("Please upload a valid PDF (.pdf) or Text (.txt) file.");
+        setError("Unsupported file format. Please upload a PDF, TXT, or Image (PNG/JPG) file.");
+        setFileName("");
       }
     } catch (err) {
-      console.error("File upload error:", err);
-      setError(err.message || "Failed to read the uploaded file.");
+      console.error("File reading error:", err);
+      setError(`Failed to read file: ${err.message || "Please try another file."}`);
       setFileName("");
     } finally {
       setFileLoading(false);
+      setOcrProgress("");
       if (fileInputRef.current) {
         fileInputRef.current.value = "";
       }
     }
   };
 
-  const pasteText = async () => {
-    try {
-      const clipboardText = await navigator.clipboard.readText();
-      setText(clipboardText);
-      setError(null);
-    } catch (err) {
-      console.error("Failed to paste: ", err);
-      setError("Failed to paste text. Please paste it manually using Ctrl+V.");
-    }
+  const cleanMarkdown = (rawText) => {
+    return rawText
+      .replace(/\*\*/g, "")
+      .replace(/##+/g, "")
+      .trim();
   };
 
   const summarizeText = async () => {
     if (!text.trim()) {
-      setError("Please enter some text or upload a lecture file to summarize.");
+      setError("Please enter text or upload a lecture file to summarize.");
       return;
     }
 
@@ -198,17 +276,17 @@ function App() {
       let success = false;
       let errorsList = [];
 
-      const arabic = isArabic(text);
+      const arabicInput = isArabic(text);
       let promptInstruction = "";
 
       if (summaryMode === "lecture") {
-        promptInstruction = arabic
-          ? "لخّص هذه المحاضرة بأسلوب أكاديمي منظم باللغة العربية على شكل نقاط رئيسية واضحة وأهم المفاهيم، بدون استخدام علامات النجمات (**) أو تنسيق الماركدون:\n\n"
-          : "Summarize these lecture notes into clear, well-structured key takeaways and core concepts without using markdown asterisks (**):\n\n";
+        promptInstruction = arabicInput
+          ? "لخّص هذه المحاضرة أو المستند الدراسي في نقاط رئيسية واضحة ومنظمة مع إبراز أهم المفاهيم بدون استخدام رموز الماركدون أو النجمات:\n\n"
+          : "Summarize this lecture or study document into clear, well-organized key takeaways and core concepts without using markdown asterisks or hashtags:\n\n";
       } else {
-        promptInstruction = arabic
-          ? "لخّص النص التالي بأسلوب واضح ومختصر باللغة العربية بدون كتابة عنوان أو استخدام علامات النجمات (**):\n\n"
-          : "Provide a concise, clear summary of the following text without adding a title or markdown asterisks (**):\n\n";
+        promptInstruction = arabicInput
+          ? "لخّص النص التالي بأسلوب واضح ومختصر باللغة العربية بدون استخدام رموز الماركدون أو النجمات:\n\n"
+          : "Provide a concise, clear summary of the following text without using markdown asterisks or hashtags:\n\n";
       }
 
       for (const modelName of models) {
@@ -219,8 +297,7 @@ function App() {
           });
 
           if (response && response.text) {
-            const cleanText = response.text.replace(/\*\*/g, "").trim();
-            setSummary(cleanText);
+            setSummary(cleanMarkdown(response.text));
             success = true;
             break;
           }
@@ -289,6 +366,7 @@ function App() {
     setText("");
     setSummary("");
     setFileName("");
+    setOcrProgress("");
     setError(null);
     setCopied(false);
   };
@@ -310,25 +388,24 @@ function App() {
               </div>
               <ul className="list-disc list-inside text-sm text-purple-100 font-semibold space-y-2 pl-2">
                 <li>Web Application Development</li>
-                <li>Generative AI Integration</li>
+                <li>Generative AI & OCR Integration</li>
                 <li>User Experience & Interface Design</li>
               </ul>
             </div>
           </div>
 
           <div className="space-y-4 my-8">
-            <div className="p-5 bg-gradient-to-r from-purple-50 to-blue-50 shadow-lg border-l-4 border-purple-700 rounded-r-xl border border-purple-300 relative">
+            <div className="p-5 bg-gradient-to-r from-purple-50 to-indigo-50 shadow-md border-l-4 border-purple-700 rounded-r-xl border border-purple-200">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="font-extrabold text-purple-800 text-lg flex items-center gap-2">
-                  <HiStar className="text-amber-500 w-5 h-5 shrink-0" />
+                <h2 className="font-bold text-purple-800 text-lg">
                   MOHAMED HATEM MOHAMED
                 </h2>
-                <span className="badge badge-primary font-bold text-xs py-2.5 px-3 shadow-sm">
-                  TEAM LEADER
+                <span className="badge badge-primary gap-1 font-bold py-3 px-3">
+                  <HiStar className="w-3.5 h-3.5" /> TEAM LEADER
                 </span>
               </div>
-              <p className="text-sm font-semibold text-purple-900/80 mt-1">
-                Team Leader • Backend Engineer & AI Integration
+              <p className="text-sm text-purple-950/80 font-medium mt-1">
+                Project Lead, Backend Architecture & AI Systems Integration
               </p>
             </div>
 
@@ -372,11 +449,10 @@ function App() {
       <div className="container mx-auto px-4 py-12">
         <div className="text-center mb-10">
           <h1 className="text-4xl md:text-5xl lg:text-6xl font-bold mb-4 bg-gradient-to-r from-purple-600 to-blue-600 bg-clip-text text-transparent flex items-center justify-center gap-3">
-            <IoSparkles className="text-purple-600 hidden sm:block" /> AI Text
-            Summarizer
+            <IoSparkles className="text-purple-600 hidden sm:block" /> AI Text & Lecture Summarizer
           </h1>
           <p className="text-xl text-base-content/70 font-medium">
-            Powered by Google Gemini AI • Articles & Lecture Notes
+            Powered by Google Gemini AI • Supports Text, PDF & Scanned Images (OCR)
           </p>
         </div>
 
@@ -385,16 +461,14 @@ function App() {
             <div className="mb-6">
               <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-3 mb-3">
                 <label className="text-lg font-bold flex items-center gap-2 text-base-content">
-                  <HiPencilAlt className="text-purple-600 w-5 h-5" /> Enter Text
-                  or Upload Lecture
+                  <HiPencilAlt className="text-purple-600 w-5 h-5" /> Enter Text or Upload Lecture
                 </label>
-
                 <div className="flex flex-wrap gap-2">
                   <input
                     type="file"
                     ref={fileInputRef}
                     onChange={handleFileUpload}
-                    accept=".pdf,.txt,.md,.csv"
+                    accept=".pdf,.txt,.md,.png,.jpg,.jpeg,.webp,application/pdf,text/plain,image/*"
                     className="hidden"
                   />
                   <button
@@ -405,11 +479,11 @@ function App() {
                     {fileLoading ? (
                       <>
                         <span className="loading loading-spinner loading-xs"></span>
-                        Reading File...
+                        Reading...
                       </>
                     ) : (
                       <>
-                        <HiUpload className="w-4 h-4" /> Upload PDF / TXT
+                        <HiUpload className="w-4 h-4" /> Upload PDF / Image / TXT
                       </>
                     )}
                   </button>
@@ -432,21 +506,23 @@ function App() {
                 </div>
               </div>
 
-              {fileName && (
-                <div className="mb-3 px-3 py-2 bg-blue-50 border border-blue-200 rounded-lg flex items-center justify-between text-sm text-blue-800">
-                  <span className="flex items-center gap-2 font-medium">
-                    <HiDocumentText className="w-4 h-4 text-blue-600 shrink-0" />
-                    Loaded Lecture File: <strong>{fileName}</strong>
-                  </span>
-                  <span className="badge badge-info badge-sm text-white">
-                    Lecture Mode Active
-                  </span>
+              {ocrProgress && (
+                <div className="mb-3 px-3 py-2 bg-blue-50 border border-blue-200 rounded-lg text-xs font-semibold text-blue-700 flex items-center gap-2">
+                  <span className="loading loading-spinner loading-xs"></span>
+                  <span>{ocrProgress}</span>
+                </div>
+              )}
+
+              {fileName && !ocrProgress && (
+                <div className="mb-3 px-3 py-1.5 bg-purple-50 border border-purple-200 rounded-lg text-xs font-semibold text-purple-700 flex items-center gap-2">
+                  <HiDocumentText className="w-4 h-4 shrink-0" />
+                  <span>Loaded file: {fileName}</span>
                 </div>
               )}
 
               <textarea
-                className="textarea textarea-bordered w-full h-52 text-base focus:outline-none focus:border-purple-500"
-                placeholder="Paste your article here, or click 'Upload PDF / TXT' above to summarize lecture notes (at least 50 characters)..."
+                className="textarea textarea-bordered w-full h-48 text-base focus:outline-none focus:border-purple-500"
+                placeholder="Paste your article here, or upload a PDF lecture, scanned document, or image (at least 50 characters)..."
                 value={text}
                 onChange={(e) => setText(e.target.value)}
                 dir="auto"
@@ -454,32 +530,27 @@ function App() {
 
               <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 text-xs text-base-content/60 mt-2 font-medium">
                 <span>
-                  {countWords(text)}{" "}
-                  {pluralize(countWords(text), "word", "words")} ·{" "}
+                  {countWords(text)} {pluralize(countWords(text), "word", "words")} ·{" "}
                   {countSentences(text)}{" "}
                   {pluralize(countSentences(text), "sentence", "sentences")}
                 </span>
 
                 <div className="flex items-center gap-2">
-                  <span>Summary Style:</span>
+                  <span className="font-semibold text-base-content/70">Mode:</span>
                   <button
                     type="button"
                     onClick={() => setSummaryMode("standard")}
                     className={`btn btn-xs ${
-                      summaryMode === "standard"
-                        ? "btn-primary"
-                        : "btn-ghost border border-base-300"
+                      summaryMode === "standard" ? "btn-primary" : "btn-ghost"
                     }`}
                   >
-                    Standard
+                    Standard Summary
                   </button>
                   <button
                     type="button"
                     onClick={() => setSummaryMode("lecture")}
                     className={`btn btn-xs ${
-                      summaryMode === "lecture"
-                        ? "btn-secondary"
-                        : "btn-ghost border border-base-300"
+                      summaryMode === "lecture" ? "btn-primary" : "btn-ghost"
                     }`}
                   >
                     Lecture Notes
@@ -510,9 +581,7 @@ function App() {
               ) : (
                 <>
                   <IoSparkles className="w-5 h-5" />{" "}
-                  {summaryMode === "lecture"
-                    ? "Summarize Lecture Notes"
-                    : "Summarize Text"}
+                  {summaryMode === "lecture" ? "Summarize Lecture" : "Summarize Text"}
                 </>
               )}
             </button>
@@ -521,7 +590,8 @@ function App() {
               <div className="mt-8 p-6 bg-purple-50 rounded-xl border border-purple-200 shadow-inner">
                 <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 mb-4">
                   <h2 className="text-xl font-bold text-purple-900 flex items-center gap-2">
-                    <IoSparkles className="text-purple-600" /> AI Summary
+                    <IoSparkles className="text-purple-600" />{" "}
+                    {summaryMode === "lecture" ? "Lecture Key Takeaways" : "AI Summary"}
                   </h2>
                   <div className="flex gap-2">
                     <button
