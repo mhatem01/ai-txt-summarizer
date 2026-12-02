@@ -664,7 +664,7 @@ function App() {
                   <HiUsers className="w-4 h-4" /> View Project Team & Details
                 </button>
                 <p className="text-xs font-semibold text-purple-700/80">
-                  ✨ Powered by Google Gemini
+                   Powered by Google Gemini
                 </p>
                 <p className="text-xs text-base-content/50">
                   All Rights Reserved ©The Ingenium Core Team 2026
