@@ -29,28 +29,48 @@ const ANIMATED_TITLES = [
   "AI Smart Summarizer",
   "Vision & Document Reader",
   "Lecture & PDF Assistant",
+  "Smart Passport & ID Scanner",
 ];
 
 function App() {
   const [text, setText] = useState("");
   const [summary, setSummary] = useState("");
   const [loading, setLoading] = useState(false);
-  const [loadingStage, setLoadingStage] = useState("");
-  const [uploadedFile, setUploadedFile] = useState(null); // { name, type, base64, previewUrl, size }
-  const [analysisMode, setAnalysisMode] = useState("concise"); // 'concise' | 'lecture' | 'inspect'
+  const [scanStatus, setScanStatus] = useState("");
+  const [fileData, setFileData] = useState(null); // { name, mimeType, base64, previewUrl }
+  const [summaryMode, setSummaryMode] = useState("general"); // 'general' | 'lecture' | 'inspect'
   const [error, setError] = useState(null);
   const [copied, setCopied] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [showTeamPage, setShowTeamPage] = useState(false);
 
-  // Typewriter Animation States
+  // Continuous Typewriter animation state for main title
   const [titleIndex, setTitleIndex] = useState(0);
   const [displayedTitle, setDisplayedTitle] = useState("");
   const [isDeleting, setIsDeleting] = useState(false);
 
   const fileInputRef = useRef(null);
 
-  // Cleanup speech on unmount
+  useEffect(() => {
+    const currentFullTitle = ANIMATED_TITLES[titleIndex];
+    const typingSpeed = isDeleting ? 40 : 80;
+
+    const timer = setTimeout(() => {
+      if (!isDeleting && displayedTitle.length < currentFullTitle.length) {
+        setDisplayedTitle(currentFullTitle.slice(0, displayedTitle.length + 1));
+      } else if (!isDeleting && displayedTitle.length === currentFullTitle.length) {
+        setTimeout(() => setIsDeleting(true), 1700);
+      } else if (isDeleting && displayedTitle.length > 0) {
+        setDisplayedTitle(currentFullTitle.slice(0, displayedTitle.length - 1));
+      } else if (isDeleting && displayedTitle.length === 0) {
+        setIsDeleting(false);
+        setTitleIndex((prev) => (prev + 1) % ANIMATED_TITLES.length);
+      }
+    }, typingSpeed);
+
+    return () => clearTimeout(timer);
+  }, [displayedTitle, isDeleting, titleIndex]);
+
   useEffect(() => {
     return () => {
       if ("speechSynthesis" in window) {
@@ -59,30 +79,7 @@ function App() {
     };
   }, []);
 
-  // Typewriter Animation Loop for Main Title
-  useEffect(() => {
-    const currentFullTitle = ANIMATED_TITLES[titleIndex];
-    const typingSpeed = isDeleting ? 45 : 85;
-
-    const timer = setTimeout(() => {
-      if (!isDeleting) {
-        setDisplayedTitle(currentFullTitle.slice(0, displayedTitle.length + 1));
-        if (displayedTitle.length + 1 === currentFullTitle.length) {
-          setTimeout(() => setIsDeleting(true), 2200);
-        }
-      } else {
-        setDisplayedTitle(currentFullTitle.slice(0, displayedTitle.length - 1));
-        if (displayedTitle.length === 0) {
-          setIsDeleting(false);
-          setTitleIndex((prev) => (prev + 1) % ANIMATED_TITLES.length);
-        }
-      }
-    }, typingSpeed);
-
-    return () => clearTimeout(timer);
-  }, [displayedTitle, isDeleting, titleIndex]);
-
-  const isArabic = (str) => /[؀-ۿ]/.test(str);
+  const isArabic = (str) => /[\u0600-\u06FF]/.test(str);
 
   const countWords = (str) => {
     return str
@@ -102,15 +99,8 @@ function App() {
     return count === 1 ? singular : plural;
   };
 
-  const formatBytes = (bytes) => {
-    if (!bytes) return "";
-    if (bytes < 1024) return `${bytes} B`;
-    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-  };
-
-  const fileToBase64 = (file) =>
-    new Promise((resolve, reject) => {
+  const fileToBase64 = (file) => {
+    return new Promise((resolve, reject) => {
       const reader = new FileReader();
       reader.onload = () => {
         const result = reader.result;
@@ -120,75 +110,63 @@ function App() {
       reader.onerror = (err) => reject(err);
       reader.readAsDataURL(file);
     });
+  };
 
-  const handleFileUpload = async (e) => {
-    const file = e.target.files?.[0];
+  const handleFileUpload = async (event) => {
+    const file = event.target.files?.[0];
     if (!file) return;
 
     setError(null);
 
-    if (file.size > 15 * 1024 * 1024) {
-      setError("File size exceeds 15 MB. Please upload a smaller file.");
-      if (fileInputRef.current) fileInputRef.current.value = "";
+    const maxSizeBytes = 15 * 1024 * 1024;
+    if (file.size > maxSizeBytes) {
+      setError("File is too large. Please upload a file smaller than 15 MB.");
       return;
     }
 
-    const lowerName = file.name.toLowerCase();
-    const mimeType = file.type;
-
     try {
+      const lowerName = file.name.toLowerCase();
+
       if (
-        mimeType === "text/plain" ||
         lowerName.endsWith(".txt") ||
         lowerName.endsWith(".md") ||
         lowerName.endsWith(".csv")
       ) {
         const content = await file.text();
-        if (!content.trim()) {
-          setError("The uploaded text file is empty.");
-        } else {
-          setText(content.trim());
-          setUploadedFile(null);
-          setAnalysisMode("lecture");
-        }
+        setText(content);
+        setFileData(null);
+        setSummaryMode("lecture");
       } else if (
-        mimeType === "application/pdf" ||
         lowerName.endsWith(".pdf") ||
-        mimeType.startsWith("image/") ||
+        file.type === "application/pdf"
+      ) {
+        const base64 = await fileToBase64(file);
+        setFileData({
+          name: file.name,
+          mimeType: "application/pdf",
+          base64,
+          previewUrl: null,
+        });
+        setSummaryMode("lecture");
+      } else if (
+        file.type.startsWith("image/") ||
         lowerName.endsWith(".png") ||
         lowerName.endsWith(".jpg") ||
         lowerName.endsWith(".jpeg") ||
         lowerName.endsWith(".webp")
       ) {
-        const resolvedMime =
-          mimeType ||
-          (lowerName.endsWith(".pdf")
-            ? "application/pdf"
-            : lowerName.endsWith(".png")
-            ? "image/png"
-            : lowerName.endsWith(".webp")
-            ? "image/webp"
-            : "image/jpeg");
-
         const base64 = await fileToBase64(file);
-        const previewUrl = resolvedMime.startsWith("image/")
-          ? URL.createObjectURL(file)
-          : null;
-
-        setUploadedFile({
+        const previewUrl = URL.createObjectURL(file);
+        setFileData({
           name: file.name,
-          type: resolvedMime,
+          mimeType: file.type || "image/jpeg",
           base64,
           previewUrl,
-          size: formatBytes(file.size),
         });
-
-        setAnalysisMode(
-          resolvedMime.startsWith("image/") ? "inspect" : "lecture"
-        );
+        setSummaryMode("inspect");
       } else {
         setError(
-          "Unsupported file format. Please upload PDF, Image (JPG, PNG, WEBP), or TXT files."
+          "Unsupported file type. Please upload PDF, Image (JPG, PNG, WEBP), or TXT files."
         );
       }
     } catch (err) {
@@ -201,11 +179,11 @@ function App() {
     }
   };
 
-  const removeUploadedFile = () => {
-    if (uploadedFile?.previewUrl) {
-      URL.revokeObjectURL(uploadedFile.previewUrl);
+  const removeAttachedFile = () => {
+    if (fileData?.previewUrl) {
+      URL.revokeObjectURL(fileData.previewUrl);
     }
-    setUploadedFile(null);
+    setFileData(null);
   };
 
   const pasteText = async () => {
@@ -219,17 +197,17 @@ function App() {
     }
   };
 
-  const cleanOutput = (rawText) => {
-    return rawText.replace(/\*\*/g, "").replace(/##+/g, "").trim();
+  const cleanResponseText = (raw) => {
+    return raw.replace(/\*\*/g, "").replace(/##+/g, "").trim();
   };
 
-  const analyzeContent = async () => {
-    if (!text.trim() && !uploadedFile) {
-      setError("Please enter text or upload a PDF / Image file to analyze.");
+  const analyzeAndSummarize = async () => {
+    if (!text.trim() && !fileData) {
+      setError("Please enter text or upload an image / PDF document first.");
       return;
     }
 
-    if (!uploadedFile && text.trim().length < 50) {
+    if (!fileData && text.trim().length < 50) {
       setError(
         "Text is too short to summarize. Please enter at least 50 characters or attach a file."
       );
@@ -246,13 +224,13 @@ function App() {
 
     handleStopSpeech();
     setLoading(true);
-    setLoadingStage(
-      uploadedFile
-        ? "Scanning visual & document layers..."
-        : "Analyzing text with Gemini AI..."
-    );
     setError(null);
     setSummary("");
+    setScanStatus(
+      fileData
+        ? "Inspecting visual & document details with Gemini AI..."
+        : "Analyzing and summarizing your text..."
+    );
 
     try {
       const ai = new GoogleGenAI({ apiKey });
@@ -265,62 +243,53 @@ function App() {
       let success = false;
       let errorsList = [];
 
-      const arabicDetected = isArabic(text);
-      let promptInstruction = "";
+      const userHasArabic = isArabic(text);
+      let systemInstruction = "";
 
-      if (uploadedFile) {
-        if (text.trim()) {
-          promptInstruction = arabicDetected
-            ? `قم بفحص الملف المرفق بدقة ونفذ الطلب التالي باللغة العربية بوضوح وتنظيم وبدون استخدام علامات النجمات (**):\n${text.trim()}`
-            : `Inspect the attached file carefully and fulfill the following request clearly without using markdown asterisks (**):\n${text.trim()}`;
-        } else if (analysisMode === "inspect") {
-          promptInstruction =
-            "Inspect this image/document thoroughly. Identify what type of document or image it is, extract all key fields, names, numbers, dates, and important details in a clean, structured, easy-to-read format (use the same language as the document, or English/Arabic clearly). Do not use markdown asterisks (**).";
-        } else if (analysisMode === "lecture") {
-          promptInstruction =
-            "Read and analyze this entire document/lecture. Provide a comprehensive, well-structured summary with key takeaways, core concepts, and important definitions in the same language as the document. Do not use markdown asterisks (**).";
-        } else {
-          promptInstruction =
-            "Provide a clear, concise summary of all key information in the attached document/image in the same language as the content. Do not use markdown asterisks (**).";
-        }
+      if (fileData && summaryMode === "inspect") {
+        systemInstruction = userHasArabic
+          ? "افحص هذا المستند أو الصورة بدقة عالية كما يفعل الخبير الذكي. استخرج جميع البيانات والنصوص والمعلومات المهمة (مثل بيانات جواز السفر، البطاقة، الشهادة، التواريخ، الأرقام، أو محتوى الصورة) ونظمها بوضوح تام، وبدون استخدام علامات النجمات (**) أو رموز الماركدون."
+          : "Inspect and analyze this document or image thoroughly with high precision. Extract all key fields, text, personal/official details (such as passport details, IDs, certificates, dates, numbers, or visual content) in a clean, structured format. Do not use markdown asterisks (**) or hashtags.";
+      } else if (summaryMode === "lecture") {
+        systemInstruction = userHasArabic
+          ? "اقرأ وافهم هذه المحاضرة أو الملف بالكامل، ثم لخّصها في نقاط رئيسية منظمة وواضحة مع إبراز أهم المفاهيم والمصطلحات، وبدون استخدام علامات النجمات (**) أو رموز الماركدون."
+          : "Read and understand this lecture or document thoroughly, then summarize it into clear, well-structured key takeaways and core concepts without using markdown asterisks (**) or hashtags.";
       } else {
-        if (analysisMode === "lecture") {
-          promptInstruction = arabicDetected
-            ? "لخّص هذه المحاضرة أو المستند الدراسي في نقاط رئيسية واضحة ومنظمة مع إبراز أهم المفاهيم وبدون استخدام علامات النجمات (**):\n\n"
-            : "Summarize this lecture or study material into clear bullet points highlighting key takeaways and core concepts without using markdown asterisks (**):\n\n";
-        } else if (analysisMode === "inspect") {
-          promptInstruction = arabicDetected
-            ? "افحص النص التالي واستخرج منه أهم البيانات والمعلومات والحقائق الرئيسية في نقاط منظمة وبدون استخدام علامات النجمات (**):\n\n"
-            : "Inspect the following text and extract all key facts, entities, dates, and structured details clearly without using markdown asterisks (**):\n\n";
-        } else {
-          promptInstruction = arabicDetected
-            ? "لخّص النص التالي بأسلوب واضح ومختصر باللغة العربية وبدون استخدام علامات النجمات (**):\n\n"
-            : "Provide a concise, clear summary of the following text without using markdown asterisks (**):\n\n";
-        }
+        systemInstruction = userHasArabic
+          ? "لخّص المحتوى التالي بأسلوب واضح ومختصر ودقيق باللغة العربية بدون استخدام علامات النجمات (**) أو رموز الماركدون."
+          : "Provide a concise, clear, and accurate summary of the following content without using markdown asterisks (**) or hashtags.";
       }
 
-      const contentsPayload = uploadedFile
-        ? [
-            {
-              inlineData: {
-                mimeType: uploadedFile.type,
-                data: uploadedFile.base64,
-              },
+      if (text.trim() && fileData) {
+        systemInstruction += userHasArabic
+          ? `\n\nتعليمات إضافية من المستخدم حول الملف المرفق:\n${text.trim()}`
+          : `\n\nSpecific user instructions/questions regarding the attached file:\n${text.trim()}`;
+      }
+
+      let contentsPayload;
+      if (fileData) {
+        contentsPayload = [
+          {
+            inlineData: {
+              mimeType: fileData.mimeType,
+              data: fileData.base64,
             },
-            { text: promptInstruction },
-          ]
-        : promptInstruction + text;
+          },
+          systemInstruction,
+        ];
+      } else {
+        contentsPayload = `${systemInstruction}\n\n${text.trim()}`;
+      }
 
       for (const modelName of models) {
         try {
-          setLoadingStage(`Processing via ${modelName}...`);
           const response = await ai.models.generateContent({
             model: modelName,
             contents: contentsPayload,
           });
 
           if (response && response.text) {
-            setSummary(cleanOutput(response.text));
+            setSummary(cleanResponseText(response.text));
             success = true;
             break;
           }
@@ -337,7 +306,7 @@ function App() {
       setError(`Connection Error: ${globalErr.message}`);
     } finally {
       setLoading(false);
-      setLoadingStage("");
+      setScanStatus("");
     }
   };
 
@@ -387,46 +356,14 @@ function App() {
 
   const clearAll = () => {
     handleStopSpeech();
-    removeUploadedFile();
     setText("");
     setSummary("");
+    removeAttachedFile();
     setError(null);
     setCopied(false);
   };
 
-  // Custom CSS Keyframes for Glowing Border Light, Entrance & Scanning Animations
-  const customAnimationStyles = `
-    @property --border-angle {
-      syntax: "<angle>";
-      initial-value: 0deg;
-      inherits: false;
-    }
-    @keyframes spinBorderGlow {
-      0% {
-        --border-angle: 0deg;
-      }
-      100% {
-        --border-angle: 360deg;
-      }
-    }
-    @keyframes softAuraBreath {
-      0%, 100% {
-        box-shadow: 0 0 28px rgba(147, 51, 234, 0.32), 0 0 55px rgba(37, 99, 235, 0.22);
-      }
-      50% {
-        box-shadow: 0 0 42px rgba(147, 51, 234, 0.55), 0 0 80px rgba(236, 72, 153, 0.35);
-      }
-    }
-    @keyframes cardEntranceGlow {
-      0% {
-        opacity: 0;
-        transform: translateY(22px) scale(0.985);
-      }
-      100% {
-        opacity: 1;
-        transform: translateY(0) scale(1);
-      }
-    }
+  const customStyles = `
     @keyframes fadeInUp {
       from {
         opacity: 0;
@@ -437,87 +374,75 @@ function App() {
         transform: translateY(0);
       }
     }
-    @keyframes pulseGlow {
-      0%, 100% {
-        transform: scale(1);
-        filter: drop-shadow(0 0 6px rgba(147, 51, 234, 0.45));
-      }
-      50% {
-        transform: scale(1.12);
-        filter: drop-shadow(0 0 14px rgba(59, 130, 246, 0.75));
-      }
-    }
-    @keyframes blinkCursor {
+    @keyframes blinkCaret {
       0%, 100% { opacity: 1; }
       50% { opacity: 0; }
+    }
+    @keyframes floatSparkle {
+      0%, 100% { transform: translateY(0) rotate(0deg); }
+      50% { transform: translateY(-4px) rotate(8deg); }
     }
     @keyframes shimmerScan {
       0% { background-position: -200% 0; }
       100% { background-position: 200% 0; }
     }
+    @keyframes rotateGlow {
+      0% {
+        transform: rotate(0deg);
+      }
+      100% {
+        transform: rotate(360deg);
+      }
+    }
+    @keyframes softAuraBreath {
+      0%, 100% {
+        box-shadow: 0 20px 50px -12px rgba(147, 51, 234, 0.25), 0 0 25px rgba(59, 130, 246, 0.18);
+      }
+      50% {
+        box-shadow: 0 25px 60px -10px rgba(147, 51, 234, 0.4), 0 0 38px rgba(59, 130, 246, 0.3);
+      }
+    }
+    .animate-fade-in-up {
+      animation: fadeInUp 0.55s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    }
+    .animate-caret {
+      animation: blinkCaret 0.8s step-end infinite;
+    }
+    .animate-float {
+      animation: floatSparkle 3s ease-in-out infinite;
+    }
+    .animate-shimmer {
+      background: linear-gradient(90deg, rgba(147,51,234,0.08) 25%, rgba(59,130,246,0.22) 50%, rgba(147,51,234,0.08) 75%);
+      background-size: 200% 100%;
+      animation: shimmerScan 1.6s infinite linear;
+    }
     .glowing-border-wrapper {
       position: relative;
       padding: 3px;
-      border-radius: 1.2rem;
-      background: conic-gradient(
-        from var(--border-angle),
-        #9333ea 0%,
-        #3b82f6 25%,
-        #ec4899 50%,
-        #6366f1 75%,
-        #9333ea 100%
-      );
-      animation:
-        spinBorderGlow 4s linear infinite,
-        softAuraBreath 3.5s ease-in-out infinite,
-        cardEntranceGlow 0.75s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+      border-radius: 1.25rem;
+      overflow: hidden;
+      animation: softAuraBreath 4s ease-in-out infinite;
     }
     .glowing-border-wrapper::before {
       content: "";
       position: absolute;
-      inset: -4px;
-      border-radius: 1.35rem;
+      inset: -50%;
       background: conic-gradient(
-        from var(--border-angle),
-        rgba(147, 51, 234, 0.45),
-        rgba(59, 130, 246, 0.45),
-        rgba(236, 72, 153, 0.45),
-        rgba(147, 51, 234, 0.45)
+        from 0deg,
+        #9333ea,
+        #3b82f6,
+        #ec4899,
+        #8b5cf6,
+        #06b6d4,
+        #9333ea
       );
-      filter: blur(14px);
+      animation: rotateGlow 5s linear infinite;
       z-index: 0;
-      animation: spinBorderGlow 4s linear infinite;
-      pointer-events: none;
     }
-    .glowing-card-inner {
+    .glowing-border-inner {
       position: relative;
       z-index: 1;
-      border-radius: 1.05rem;
-      background-color: #ffffff;
-    }
-    .animate-fade-up {
-      animation: fadeInUp 0.55s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-    }
-    .animate-fade-up-delay-1 {
-      opacity: 0;
-      animation: fadeInUp 0.6s cubic-bezier(0.16, 1, 0.3, 1) 0.12s forwards;
-    }
-    .animate-sparkle-glow {
-      animation: pulseGlow 2.4s ease-in-out infinite;
-    }
-    .typing-cursor {
-      display: inline-block;
-      width: 3px;
-      height: 0.9em;
-      background: linear-gradient(to bottom, #9333ea, #2563eb);
-      margin-left: 4px;
-      vertical-align: middle;
-      animation: blinkCursor 0.85s infinite;
-    }
-    .scan-progress-bar {
-      background: linear-gradient(90deg, #f3e8ff 0%, #dbeafe 50%, #f3e8ff 100%);
-      background-size: 200% 100%;
-      animation: shimmerScan 1.6s linear infinite;
+      border-radius: calc(1.25rem - 3px);
     }
   `;
 
@@ -527,9 +452,9 @@ function App() {
         data-theme="light"
         className="min-h-screen bg-gradient-to-br from-purple-100 via-blue-100 to-pink-100 flex items-center justify-center p-4"
       >
-        <style>{customAnimationStyles}</style>
-        <div className="glowing-border-wrapper max-w-3xl w-full">
-          <div className="glowing-card-inner p-8">
+        <style>{customStyles}</style>
+        <div className="glowing-border-wrapper max-w-3xl w-full animate-fade-in-up">
+          <div className="card bg-base-100 glowing-border-inner w-full p-8">
             <div className="text-center mb-6">
               <h1 className="text-3xl font-bold bg-gradient-to-r from-purple-600 to-blue-600 bg-clip-text text-transparent mb-4 flex items-center justify-center gap-2">
                 <HiUsers className="text-purple-600" /> The Ingenium Core Team
@@ -540,24 +465,24 @@ function App() {
                 </div>
                 <ul className="list-disc list-inside text-sm text-purple-100 font-semibold space-y-2 pl-2">
                   <li>Web Application Development</li>
-                  <li>Multimodal AI & Vision Integration</li>
+                  <li>Multimodal AI & Document Intelligence</li>
                   <li>User Experience & Interface Design</li>
                 </ul>
               </div>
             </div>
 
             <div className="space-y-4 my-8">
-              <div className="p-5 bg-gradient-to-r from-purple-50 to-indigo-50 shadow-md border-l-4 border-purple-700 rounded-r-xl border border-purple-200 transition-transform duration-300 hover:scale-[1.01]">
+              <div className="p-5 bg-gradient-to-r from-purple-50 to-indigo-50 shadow-lg border-l-4 border-purple-600 rounded-r-xl border border-purple-300 transition-transform duration-300 hover:scale-[1.01]">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h2 className="font-bold text-purple-800 text-lg">
+                  <h2 className="font-extrabold text-purple-700 text-lg">
                     MOHAMED HATEM MOHAMED
                   </h2>
-                  <span className="badge badge-primary gap-1 font-bold py-3 px-3">
-                    <HiStar className="w-3.5 h-3.5" /> TEAM LEADER
+                  <span className="badge badge-primary font-bold gap-1 py-3 px-3 shadow-sm">
+                    <HiStar className="w-4 h-4 text-yellow-300" /> TEAM LEADER
                   </span>
                 </div>
-                <p className="text-sm text-purple-950/80 font-medium mt-1">
-                  Project Lead, Backend Architecture & Multimodal AI Systems
+                <p className="text-sm font-semibold text-purple-900/80 mt-1">
+                  Project Lead • Backend Architecture & AI Integration
                 </p>
               </div>
 
@@ -599,269 +524,246 @@ function App() {
       data-theme="light"
       className="min-h-screen bg-gradient-to-br from-purple-100 via-blue-100 to-pink-100"
     >
-      <style>{customAnimationStyles}</style>
-
+      <style>{customStyles}</style>
       <div className="container mx-auto px-4 py-12">
-        {/* Animated Typewriter Title Only */}
-        <div className="text-center mb-10 animate-fade-up">
-          <h1 className="text-3xl sm:text-4xl md:text-5xl lg:text-6xl font-extrabold bg-gradient-to-r from-purple-600 via-indigo-600 to-blue-600 bg-clip-text text-transparent flex items-center justify-center gap-3 min-h-[3.5rem] sm:min-h-[4.2rem]">
-            <IoSparkles className="text-purple-600 shrink-0 animate-sparkle-glow" />
+        <div className="text-center mb-10 animate-fade-in-up">
+          <h1 className="text-3xl sm:text-4xl md:text-5xl lg:text-6xl font-bold min-h-[3.5rem] sm:min-h-[4.5rem] bg-gradient-to-r from-purple-600 to-blue-600 bg-clip-text text-transparent flex items-center justify-center gap-3">
+            <IoSparkles className="text-purple-600 shrink-0 animate-float" />
             <span>
               {displayedTitle}
-              <span className="typing-cursor"></span>
+              <span className="text-purple-600 font-light animate-caret ml-0.5">
+                |
+              </span>
             </span>
           </h1>
         </div>
 
-        {/* Main Card with Animated Glowing Theme Border */}
-        <div className="glowing-border-wrapper max-w-5xl mx-auto">
-          <div className="glowing-card-inner p-6 md:p-8">
-            <div className="mb-6">
-              <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-3 mb-3">
-                <label className="text-lg font-bold flex items-center gap-2 text-base-content">
-                  <HiPencilAlt className="text-purple-600 w-5 h-5" />
-                  {uploadedFile
-                    ? "Ask a Question or Choose Analysis Mode"
-                    : "Enter Text or Upload Image / PDF"}
-                </label>
+        <div className="glowing-border-wrapper max-w-5xl mx-auto animate-fade-in-up">
+          <div className="card bg-base-100 glowing-border-inner w-full">
+            <div className="card-body p-6 md:p-8">
+              <div className="mb-6">
+                <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-3 mb-3">
+                  <label className="text-lg font-bold flex items-center gap-2 text-base-content">
+                    <HiPencilAlt className="text-purple-600 w-5 h-5" /> Enter Text
+                    or Upload Document / Image
+                  </label>
 
-                <div className="flex flex-wrap gap-2">
-                  <input
-                    type="file"
-                    ref={fileInputRef}
-                    onChange={handleFileUpload}
-                    accept=".pdf,.txt,.md,.csv,.png,.jpg,.jpeg,.webp,application/pdf,text/plain,image/*"
-                    className="hidden"
-                  />
+                  <div className="flex flex-wrap gap-2">
+                    <input
+                      type="file"
+                      ref={fileInputRef}
+                      onChange={handleFileUpload}
+                      accept=".pdf,.txt,.md,.csv,.png,.jpg,.jpeg,.webp,application/pdf,image/*"
+                      className="hidden"
+                    />
 
-                  <button
-                    onClick={() => fileInputRef.current?.click()}
-                    className="btn btn-sm btn-secondary gap-1 transition-transform duration-200 hover:scale-105"
-                  >
-                    <HiUpload className="w-4 h-4" /> Upload Image / PDF
-                  </button>
-
-                  <button
-                    onClick={pasteText}
-                    className="btn btn-sm btn-outline btn-primary gap-1 transition-transform duration-200 hover:scale-105"
-                  >
-                    <HiClipboard className="w-4 h-4" /> Paste Text
-                  </button>
-
-                  {(text || uploadedFile || summary) && (
                     <button
-                      onClick={clearAll}
-                      className="btn btn-sm btn-outline btn-error gap-1 transition-transform duration-200 hover:scale-105"
+                      onClick={() => fileInputRef.current?.click()}
+                      className="btn btn-sm btn-secondary gap-1 transition-transform active:scale-95"
                     >
-                      <HiTrash className="w-4 h-4" /> Clear
+                      <HiUpload className="w-4 h-4" /> Upload Image / PDF
                     </button>
-                  )}
+
+                    <button
+                      onClick={pasteText}
+                      className="btn btn-sm btn-outline btn-primary gap-1 transition-transform active:scale-95"
+                    >
+                      <HiClipboard className="w-4 h-4" /> Paste Text
+                    </button>
+
+                    {(text || fileData) && (
+                      <button
+                        onClick={clearAll}
+                        className="btn btn-sm btn-outline btn-error gap-1 transition-transform active:scale-95"
+                      >
+                        <HiTrash className="w-4 h-4" /> Clear
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {fileData && (
+                  <div className="mb-4 p-4 bg-gradient-to-r from-purple-50 to-blue-50 border border-purple-200 rounded-xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-sm animate-fade-in-up">
+                    <div className="flex items-center gap-3">
+                      {fileData.previewUrl ? (
+                        <img
+                          src={fileData.previewUrl}
+                          alt="Uploaded preview"
+                          className="w-16 h-16 object-cover rounded-lg border border-purple-300 shadow-sm"
+                        />
+                      ) : (
+                        <div className="w-12 h-12 rounded-lg bg-purple-600 text-white flex items-center justify-center shrink-0">
+                          <HiDocumentText className="w-7 h-7" />
+                        </div>
+                      )}
+                      <div>
+                        <p className="font-bold text-sm text-purple-950 break-all">
+                          {fileData.name}
+                        </p>
+                        <p className="text-xs text-purple-700 font-medium mt-0.5">
+                          Ready for Gemini Multimodal Vision Inspection
+                        </p>
+                      </div>
+                    </div>
+
+                    <button
+                      onClick={removeAttachedFile}
+                      className="btn btn-xs btn-ghost text-error hover:bg-error/10"
+                    >
+                      Remove File
+                    </button>
+                  </div>
+                )}
+
+                <textarea
+                  className="textarea textarea-bordered w-full h-44 text-base focus:outline-none focus:border-purple-500 transition-colors"
+                  placeholder={
+                    fileData
+                      ? "Optional: Type a specific question or instruction about the uploaded image/PDF (e.g., 'Extract passport details' or 'Summarize in Arabic')..."
+                      : "Paste your text here, or upload any photo (passport, ID, handwritten notes) or PDF lecture above..."
+                  }
+                  value={text}
+                  onChange={(e) => setText(e.target.value)}
+                  dir="auto"
+                ></textarea>
+
+                <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 text-xs text-base-content/60 mt-2 font-medium">
+                  <span>
+                    {countWords(text)}{" "}
+                    {pluralize(countWords(text), "word", "words")} ·{" "}
+                    {countSentences(text)}{" "}
+                    {pluralize(countSentences(text), "sentence", "sentences")}
+                  </span>
+
+                  <div className="flex items-center gap-2">
+                    <span className="font-semibold text-base-content/70">
+                      Analysis Mode:
+                    </span>
+                    <select
+                      value={summaryMode}
+                      onChange={(e) => setSummaryMode(e.target.value)}
+                      className="select select-bordered select-xs font-semibold text-purple-700"
+                    >
+                      <option value="inspect">
+                        Smart Scan & Extract (Images/Docs)
+                      </option>
+                      <option value="lecture">
+                        Lecture Notes & Key Points
+                      </option>
+                      <option value="general">Concise Text Summary</option>
+                    </select>
+                  </div>
+
+                  <span>{text.length} characters</span>
                 </div>
               </div>
 
-              {/* Uploaded File Preview Card */}
-              {uploadedFile && (
-                <div className="mb-4 p-4 bg-gradient-to-r from-purple-50 to-blue-50 border border-purple-200 rounded-xl flex flex-col sm:flex-row items-center justify-between gap-4 shadow-sm animate-fade-up">
-                  <div className="flex items-center gap-4 w-full sm:w-auto">
-                    {uploadedFile.previewUrl ? (
-                      <img
-                        src={uploadedFile.previewUrl}
-                        alt="Uploaded preview"
-                        className="w-16 h-16 object-cover rounded-lg border border-purple-300 shadow-sm shrink-0"
-                      />
-                    ) : (
-                      <div className="w-16 h-16 bg-purple-100 rounded-lg border border-purple-300 flex items-center justify-center shrink-0">
-                        <HiDocumentText className="w-8 h-8 text-purple-600" />
-                      </div>
-                    )}
-                    <div className="min-w-0">
-                      <p className="text-sm font-bold text-purple-900 truncate">
-                        {uploadedFile.name}
-                      </p>
-                      <p className="text-xs text-purple-700/80 font-medium mt-0.5">
-                        Ready for AI Vision Analysis • {uploadedFile.size}
-                      </p>
+              {loading && scanStatus && (
+                <div className="mb-4 px-4 py-3 animate-shimmer border border-purple-200 rounded-xl text-xs font-bold text-purple-900 flex items-center justify-center gap-2 animate-fade-in-up">
+                  <span className="loading loading-dots loading-sm text-purple-600"></span>
+                  <span>{scanStatus}</span>
+                </div>
+              )}
+
+              {error && (
+                <div className="alert alert-error mb-6 shadow-md animate-fade-in-up">
+                  <HiExclamationCircle className="w-6 h-6 shrink-0" />
+                  <span>{error}</span>
+                </div>
+              )}
+
+              <button
+                onClick={analyzeAndSummarize}
+                disabled={loading || (!text.trim() && !fileData)}
+                className="btn btn-primary w-full text-lg bg-gradient-to-r from-purple-600 to-blue-600 border-none hover:from-purple-700 hover:to-blue-700 text-white shadow-lg transition-all duration-300 hover:shadow-purple-300/60"
+              >
+                {loading ? (
+                  <>
+                    <span className="loading loading-spinner loading-md"></span>
+                    Analyzing...
+                  </>
+                ) : fileData ? (
+                  <>
+                    <HiEye className="w-5 h-5" /> Inspect & Analyze File
+                  </>
+                ) : (
+                  <>
+                    <IoSparkles className="w-5 h-5" /> Summarize Text
+                  </>
+                )}
+              </button>
+
+              {summary && (
+                <div className="mt-8 p-6 bg-purple-50 rounded-xl border border-purple-200 shadow-inner animate-fade-in-up">
+                  <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 mb-4">
+                    <h2 className="text-xl font-bold text-purple-900 flex items-center gap-2">
+                      <IoSparkles className="text-purple-600 animate-pulse" />{" "}
+                      {summaryMode === "inspect"
+                        ? "Document & Visual Inspection Result"
+                        : summaryMode === "lecture"
+                        ? "Lecture Summary & Key Points"
+                        : "AI Summary"}
+                    </h2>
+                    <div className="flex gap-2">
+                      <button
+                        onClick={handleSpeak}
+                        className={`btn btn-sm ${
+                          isSpeaking ? "btn-error" : "btn-secondary"
+                        } gap-1 transition-transform active:scale-95`}
+                      >
+                        {isSpeaking ? (
+                          <>
+                            <HiStop className="w-4 h-4" /> Stop Audio
+                          </>
+                        ) : (
+                          <>
+                            <HiVolumeUp className="w-4 h-4" /> Listen
+                          </>
+                        )}
+                      </button>
+
+                      <button
+                        onClick={copyToClipboard}
+                        className="btn btn-sm btn-outline btn-primary gap-1 transition-transform active:scale-95"
+                      >
+                        {copied ? (
+                          <>
+                            <HiCheck className="w-4 h-4 text-success" /> Copied!
+                          </>
+                        ) : (
+                          <>
+                            <HiClipboard className="w-4 h-4" /> Copy
+                          </>
+                        )}
+                      </button>
                     </div>
                   </div>
 
-                  <button
-                    onClick={removeUploadedFile}
-                    className="btn btn-xs btn-error btn-outline shrink-0"
+                  <p
+                    className="text-base-content text-lg leading-relaxed whitespace-pre-line"
+                    dir="auto"
                   >
-                    Remove File
-                  </button>
+                    {summary}
+                  </p>
                 </div>
               )}
 
-              <textarea
-                className="textarea textarea-bordered w-full h-44 text-base focus:outline-none focus:border-purple-500 transition-all duration-200"
-                placeholder={
-                  uploadedFile
-                    ? "Optional: Type a specific instruction (e.g., 'Extract passport details', 'Summarize chapter 2 in Arabic') or click Analyze directly..."
-                    : "Paste your article here, or upload any document photo (passport, ID, certificate), scanned PDF, or lecture file..."
-                }
-                value={text}
-                onChange={(e) => setText(e.target.value)}
-                dir="auto"
-              ></textarea>
-
-              <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 text-xs text-base-content/60 mt-2 font-medium">
-                <span>
-                  {countWords(text)} {pluralize(countWords(text), "word", "words")} ·{" "}
-                  {countSentences(text)}{" "}
-                  {pluralize(countSentences(text), "sentence", "sentences")}
-                </span>
-
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="font-semibold text-base-content/70 mr-1">
-                    Mode:
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setAnalysisMode("concise")}
-                    className={`btn btn-xs transition-all ${
-                      analysisMode === "concise" ? "btn-primary" : "btn-ghost"
-                    }`}
-                  >
-                    Concise Summary
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setAnalysisMode("lecture")}
-                    className={`btn btn-xs transition-all ${
-                      analysisMode === "lecture" ? "btn-primary" : "btn-ghost"
-                    }`}
-                  >
-                    Lecture Notes
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setAnalysisMode("inspect")}
-                    className={`btn btn-xs transition-all ${
-                      analysisMode === "inspect" ? "btn-primary" : "btn-ghost"
-                    }`}
-                  >
-                    Smart Scan & Extract
-                  </button>
-                </div>
-
-                <span>{text.length} characters</span>
-              </div>
-            </div>
-
-            {error && (
-              <div className="alert alert-error mb-6 shadow-md animate-fade-up">
-                <HiExclamationCircle className="w-6 h-6 shrink-0" />
-                <span>{error}</span>
-              </div>
-            )}
-
-            {/* Animated AI Scanning Progress Indicator */}
-            {loading && loadingStage && (
-              <div className="mb-4 px-4 py-2.5 rounded-xl border border-purple-200 scan-progress-bar text-xs font-bold text-purple-800 flex items-center justify-center gap-2 animate-fade-up">
-                <span className="loading loading-dots loading-xs text-purple-600"></span>
-                <span>{loadingStage}</span>
-              </div>
-            )}
-
-            <button
-              onClick={analyzeContent}
-              disabled={loading || (!text.trim() && !uploadedFile)}
-              className="btn btn-primary w-full text-lg bg-gradient-to-r from-purple-600 to-blue-600 border-none hover:from-purple-700 hover:to-blue-700 text-white shadow-lg transition-all duration-300 hover:shadow-xl hover:scale-[1.005]"
-            >
-              {loading ? (
-                <>
-                  <span className="loading loading-spinner loading-md"></span>
-                  Analyzing...
-                </>
-              ) : uploadedFile ? (
-                <>
-                  <HiEye className="w-5 h-5" /> Inspect & Analyze File
-                </>
-              ) : (
-                <>
-                  <IoSparkles className="w-5 h-5" />
-                  {analysisMode === "lecture"
-                    ? "Summarize Lecture"
-                    : analysisMode === "inspect"
-                    ? "Extract Key Data"
-                    : "Summarize Text"}
-                </>
-              )}
-            </button>
-
-            {summary && (
-              <div className="mt-8 p-6 bg-purple-50 rounded-xl border border-purple-200 shadow-inner animate-fade-up">
-                <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 mb-4">
-                  <h2 className="text-xl font-bold text-purple-900 flex items-center gap-2">
-                    <IoSparkles className="text-purple-600 animate-sparkle-glow" />
-                    {analysisMode === "inspect"
-                      ? "AI Vision Extraction & Analysis"
-                      : analysisMode === "lecture"
-                      ? "Lecture Key Takeaways"
-                      : "AI Summary"}
-                  </h2>
-                  <div className="flex gap-2">
-                    <button
-                      onClick={handleSpeak}
-                      className={`btn btn-sm ${
-                        isSpeaking ? "btn-error" : "btn-secondary"
-                      } gap-1 transition-transform hover:scale-105`}
-                    >
-                      {isSpeaking ? (
-                        <>
-                          <HiStop className="w-4 h-4" /> Stop Audio
-                        </>
-                      ) : (
-                        <>
-                          <HiVolumeUp className="w-4 h-4" /> Listen
-                        </>
-                      )}
-                    </button>
-
-                    <button
-                      onClick={copyToClipboard}
-                      className="btn btn-sm btn-outline btn-primary gap-1 transition-transform hover:scale-105"
-                    >
-                      {copied ? (
-                        <>
-                          <HiCheck className="w-4 h-4 text-success" /> Copied!
-                        </>
-                      ) : (
-                        <>
-                          <HiClipboard className="w-4 h-4" /> Copy
-                        </>
-                      )}
-                    </button>
-                  </div>
-                </div>
-
-                <p
-                  className="text-base-content text-lg leading-relaxed whitespace-pre-line"
-                  dir="auto"
+              <div className="mt-10 pt-6 border-t border-base-200 flex flex-col items-center text-center">
+                <button
+                  onClick={() => setShowTeamPage(true)}
+                  className="btn btn-outline btn-accent btn-sm gap-2 transition-transform hover:scale-105"
                 >
-                  {summary}
+                  <HiUsers className="w-4 h-4" /> View Project Team & Details
+                </button>
+
+                <p className="text-xs font-semibold text-purple-700/80 mt-3 flex items-center gap-1">
+                  <IoSparkles className="w-3.5 h-3.5 text-purple-600" /> Powered by Google Gemini
+                </p>
+
+                <p className="text-xs text-base-content/50 mt-2">
+                  All Rights Reserved ©The Ingenium Core Team 2026
                 </p>
               </div>
-            )}
-
-            {/* Clean Footer with Compact Google Credit Under Team Button */}
-            <div className="mt-10 pt-6 border-t border-base-200 flex flex-col items-center text-center animate-fade-up-delay-1">
-              <button
-                onClick={() => setShowTeamPage(true)}
-                className="btn btn-outline btn-accent btn-sm gap-2 transition-transform hover:scale-105"
-              >
-                <HiUsers className="w-4 h-4" /> View Project Team & Details
-              </button>
-
-              <p className="text-xs font-semibold text-purple-700/80 mt-3 flex items-center justify-center gap-1">
-                <IoSparkles className="w-3.5 h-3.5 text-purple-600" />
-                <span>Powered by Google Gemini</span>
-              </p>
-
-              <p className="text-xs text-base-content/50 mt-2">
-                All Rights Reserved ©The Ingenium Core Team 2026
-              </p>
             </div>
           </div>
         </div>
