@@ -21,16 +21,16 @@ import {
   HiUpload,
   HiDocumentText,
   HiStar,
+  HiPhotograph,
+  HiX,
 } from "react-icons/hi";
 
 function App() {
   const [text, setText] = useState("");
+  const [uploadedFile, setUploadedFile] = useState(null); // { name, mimeType, base64Data, sizeKB, previewUrl }
   const [summary, setSummary] = useState("");
   const [loading, setLoading] = useState(false);
-  const [fileLoading, setFileLoading] = useState(false);
-  const [ocrProgress, setOcrProgress] = useState("");
-  const [fileName, setFileName] = useState("");
-  const [summaryMode, setSummaryMode] = useState("standard"); // 'standard' | 'lecture'
+  const [summaryMode, setSummaryMode] = useState("standard"); // 'standard' | 'lecture' | 'document'
   const [error, setError] = useState(null);
   const [copied, setCopied] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
@@ -69,7 +69,6 @@ function App() {
     try {
       const clipboardText = await navigator.clipboard.readText();
       setText(clipboardText);
-      setFileName("");
       setError(null);
     } catch (err) {
       console.error("Failed to paste: ", err);
@@ -77,58 +76,17 @@ function App() {
     }
   };
 
-  const loadScript = (src, globalName) => {
+  const fileToBase64 = (file) => {
     return new Promise((resolve, reject) => {
-      if (window[globalName]) {
-        resolve(window[globalName]);
-        return;
-      }
-      const existingScript = document.querySelector(`script[src="${src}"]`);
-      if (existingScript) {
-        existingScript.addEventListener("load", () => resolve(window[globalName]));
-        existingScript.addEventListener("error", reject);
-        return;
-      }
-      const script = document.createElement("script");
-      script.src = src;
-      script.onload = () => resolve(window[globalName]);
-      script.onerror = reject;
-      document.head.appendChild(script);
+      const reader = new FileReader();
+      reader.onload = () => {
+        const result = reader.result;
+        const base64 = result.split(",")[1];
+        resolve({ base64, dataUrl: result });
+      };
+      reader.onerror = (err) => reject(err);
+      reader.readAsDataURL(file);
     });
-  };
-
-  const loadPdfJsFromCdn = async () => {
-    const pdfjsLib = await loadScript(
-      "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js",
-      "pdfjsLib"
-    );
-    pdfjsLib.GlobalWorkerOptions.workerSrc =
-      "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
-    return pdfjsLib;
-  };
-
-  const loadTesseractFromCdn = async () => {
-    return await loadScript(
-      "https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js",
-      "Tesseract"
-    );
-  };
-
-  const runOcrOnImageSource = async (imageSource, pageLabel = "") => {
-    const Tesseract = await loadTesseractFromCdn();
-    const result = await Tesseract.recognize(imageSource, "ara+eng", {
-      logger: (m) => {
-        if (m.status === "recognizing text") {
-          const pct = Math.round((m.progress || 0) * 100);
-          setOcrProgress(
-            pageLabel
-              ? `Reading scanned text (${pageLabel}): ${pct}%`
-              : `Reading scanned image: ${pct}%`
-          );
-        }
-      },
-    });
-    return result?.data?.text || "";
   };
 
   const handleFileUpload = async (e) => {
@@ -136,99 +94,79 @@ function App() {
     if (!file) return;
 
     setError(null);
-    setFileLoading(true);
-    setOcrProgress("");
-    setFileName(file.name);
+    const lowerName = file.name.toLowerCase();
+    const maxSizeMB = 15;
+
+    if (file.size > maxSizeMB * 1024 * 1024) {
+      setError(`File is too large (${(file.size / (1024 * 1024)).toFixed(1)} MB). Maximum allowed size is ${maxSizeMB} MB.`);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+      return;
+    }
 
     try {
-      const fileType = file.type;
-      const lowerName = file.name.toLowerCase();
-
-      if (fileType === "text/plain" || lowerName.endsWith(".txt") || lowerName.endsWith(".md")) {
+      if (
+        file.type === "text/plain" ||
+        lowerName.endsWith(".txt") ||
+        lowerName.endsWith(".md") ||
+        lowerName.endsWith(".csv")
+      ) {
         const content = await file.text();
         if (!content.trim()) {
           setError("The uploaded text file is empty.");
         } else {
           setText(content.trim());
-          setSummaryMode("lecture");
-        }
-      } else if (fileType === "application/pdf" || lowerName.endsWith(".pdf")) {
-        setOcrProgress("Analyzing PDF pages...");
-        const pdfjsLib = await loadPdfJsFromCdn();
-        const arrayBuffer = await file.arrayBuffer();
-        const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
-
-        let extractedText = "";
-        for (let i = 1; i <= pdf.numPages; i++) {
-          const page = await pdf.getPage(i);
-          const textContent = await page.getTextContent();
-          const pageText = textContent.items.map((item) => item.str).join(" ");
-          extractedText += pageText + "\n\n";
-        }
-
-        if (extractedText.trim().length < 30) {
-          setOcrProgress("Scanned PDF detected! Starting OCR engine (Arabic & English)...");
-          let ocrCombinedText = "";
-          const maxPagesToOcr = Math.min(pdf.numPages, 10);
-
-          for (let i = 1; i <= maxPagesToOcr; i++) {
-            setOcrProgress(`Rendering page ${i} of ${maxPagesToOcr} for OCR...`);
-            const page = await pdf.getPage(i);
-            const viewport = page.getViewport({ scale: 2.0 });
-            const canvas = document.createElement("canvas");
-            const context = canvas.getContext("2d");
-            canvas.height = viewport.height;
-            canvas.width = viewport.width;
-
-            await page.render({ canvasContext: context, viewport }).promise;
-            const pageOcrText = await runOcrOnImageSource(
-              canvas,
-              `Page ${i}/${maxPagesToOcr}`
-            );
-            ocrCombinedText += pageOcrText + "\n\n";
-          }
-
-          if (!ocrCombinedText.trim()) {
-            setError("Could not extract readable text even after OCR scanning.");
-            setFileName("");
-          } else {
-            setText(ocrCombinedText.trim());
-            setSummaryMode("lecture");
-          }
-        } else {
-          setText(extractedText.trim());
+          setUploadedFile(null);
           setSummaryMode("lecture");
         }
       } else if (
-        fileType.startsWith("image/") ||
+        file.type === "application/pdf" ||
+        lowerName.endsWith(".pdf") ||
+        file.type.startsWith("image/") ||
         lowerName.endsWith(".png") ||
         lowerName.endsWith(".jpg") ||
         lowerName.endsWith(".jpeg") ||
         lowerName.endsWith(".webp")
       ) {
-        setOcrProgress("Scanning image text (Arabic & English)...");
-        const imageText = await runOcrOnImageSource(file);
-        if (!imageText.trim()) {
-          setError("No readable text detected in this image.");
-          setFileName("");
-        } else {
-          setText(imageText.trim());
-          setSummaryMode("lecture");
-        }
+        const mimeType =
+          file.type ||
+          (lowerName.endsWith(".pdf")
+            ? "application/pdf"
+            : lowerName.endsWith(".png")
+            ? "image/png"
+            : lowerName.endsWith(".webp")
+            ? "image/webp"
+            : "image/jpeg");
+
+        const { base64, dataUrl } = await fileToBase64(file);
+        const isImage = mimeType.startsWith("image/");
+
+        setUploadedFile({
+          name: file.name,
+          mimeType,
+          base64Data: base64,
+          sizeKB: Math.round(file.size / 1024),
+          previewUrl: isImage ? dataUrl : null,
+        });
+
+        // Automatically switch to smart document mode for images, or lecture mode for PDFs
+        setSummaryMode(isImage ? "document" : "lecture");
       } else {
-        setError("Unsupported file format. Please upload a PDF, TXT, or Image (PNG/JPG) file.");
-        setFileName("");
+        setError("Unsupported format. Please upload PDF, Image (JPG, PNG, WEBP), or TXT files.");
       }
     } catch (err) {
-      console.error("File reading error:", err);
-      setError(`Failed to read file: ${err.message || "Please try another file."}`);
-      setFileName("");
+      console.error("File upload error:", err);
+      setError(`Failed to load file: ${err.message || "Unknown error"}`);
     } finally {
-      setFileLoading(false);
-      setOcrProgress("");
       if (fileInputRef.current) {
         fileInputRef.current.value = "";
       }
+    }
+  };
+
+  const removeUploadedFile = () => {
+    setUploadedFile(null);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = "";
     }
   };
 
@@ -239,15 +177,71 @@ function App() {
       .trim();
   };
 
-  const summarizeText = async () => {
-    if (!text.trim()) {
-      setError("Please enter text or upload a lecture file to summarize.");
+  const buildPrompt = () => {
+    const userNote = text.trim();
+    const arabicPreferred = userNote ? isArabic(userNote) : false;
+
+    if (uploadedFile) {
+      if (summaryMode === "document") {
+        if (arabicPreferred) {
+          return `افحص هذا المستند أو الصورة بدقة عالية (سواء كان جواز سفر، بطاقة هوية، شهادة، جدولاً، أو ورقة مكتوبة) واستخرج كافة البيانات والمعلومات المهمة منه بشكل منظم وواضح بدون استخدام رموز الماركدون أو النجمات. ${
+            userNote ? `\nتعليمات إضافية من المستخدم: ${userNote}` : ""
+          }`;
+        }
+        return `Examine this image or document carefully with high precision (whether it is a passport, ID card, certificate, table, or scanned page). Extract and organize all key fields, details, and insights clearly in plain text without markdown asterisks or hashtags. If the document is primarily in Arabic, respond in Arabic; otherwise respond in English.${
+          userNote ? `\nAdditional user instructions: ${userNote}` : ""
+        }`;
+      }
+
+      if (summaryMode === "lecture") {
+        if (arabicPreferred) {
+          return `اقرأ محتوى هذا الملف أو الصورة بالكامل ولخّصه كمحاضرة دراسية في نقاط رئيسية منظمة مع إبراز أهم المفاهيم والمصطلحات بدون استخدام رموز الماركدون أو النجمات. ${
+            userNote ? `\nملاحظات إضافية: ${userNote}` : ""
+          }`;
+        }
+        return `Read the entire attached file or image thoroughly and summarize it as study lecture notes into clear, well-structured key takeaways and core concepts without markdown asterisks or hashtags. Match the primary language of the document (Arabic or English).${
+          userNote ? `\nAdditional instructions: ${userNote}` : ""
+        }`;
+      }
+
+      // Standard summary for uploaded file
+      if (arabicPreferred) {
+        return `افحص الملف أو الصورة المرفقة وقدّم ملخصاً شاملاً وواضحاً لأهم ما ورد فيها بدون استخدام رموز الماركدون أو النجمات. ${
+          userNote ? `\nملاحظات إضافية: ${userNote}` : ""
+        }`;
+      }
+      return `Analyze the attached file or image and provide a clear, concise, and comprehensive summary of its content without markdown asterisks or hashtags. Respond in the same language as the document.${
+        userNote ? `\nAdditional instructions: ${userNote}` : ""
+      }`;
+    }
+
+    // Text-only mode
+    if (summaryMode === "lecture") {
+      return arabicPreferred
+        ? `لخّص هذه المحاضرة أو المستند الدراسي في نقاط رئيسية واضحة ومنظمة مع إبراز أهم المفاهيم بدون استخدام رموز الماركدون أو النجمات:\n\n${userNote}`
+        : `Summarize this lecture or study document into clear, well-organized key takeaways and core concepts without using markdown asterisks or hashtags:\n\n${userNote}`;
+    }
+
+    if (summaryMode === "document") {
+      return arabicPreferred
+        ? `حلّل النص التالي واستخرج منه كافة البيانات والمعلومات الأساسية بشكل منظم وواضح بدون استخدام رموز الماركدون أو النجمات:\n\n${userNote}`
+        : `Analyze the following text and extract all structured data, key entities, and essential details clearly without markdown asterisks or hashtags:\n\n${userNote}`;
+    }
+
+    return arabicPreferred
+      ? `لخّص النص التالي بأسلوب واضح ومختصر باللغة العربية بدون استخدام رموز الماركدون أو النجمات:\n\n${userNote}`
+      : `Provide a concise, clear summary of the following text without using markdown asterisks or hashtags:\n\n${userNote}`;
+  };
+
+  const analyzeOrSummarize = async () => {
+    if (!uploadedFile && !text.trim()) {
+      setError("Please upload a file/image or enter text to analyze.");
       return;
     }
 
-    if (text.trim().length < 50) {
+    if (!uploadedFile && text.trim().length < 50) {
       setError(
-        "Text is too short to summarize. Please enter at least 50 characters."
+        "Text is too short to summarize. Please enter at least 50 characters or upload a file/image."
       );
       return;
     }
@@ -276,24 +270,24 @@ function App() {
       let success = false;
       let errorsList = [];
 
-      const arabicInput = isArabic(text);
-      let promptInstruction = "";
-
-      if (summaryMode === "lecture") {
-        promptInstruction = arabicInput
-          ? "لخّص هذه المحاضرة أو المستند الدراسي في نقاط رئيسية واضحة ومنظمة مع إبراز أهم المفاهيم بدون استخدام رموز الماركدون أو النجمات:\n\n"
-          : "Summarize this lecture or study document into clear, well-organized key takeaways and core concepts without using markdown asterisks or hashtags:\n\n";
-      } else {
-        promptInstruction = arabicInput
-          ? "لخّص النص التالي بأسلوب واضح ومختصر باللغة العربية بدون استخدام رموز الماركدون أو النجمات:\n\n"
-          : "Provide a concise, clear summary of the following text without using markdown asterisks or hashtags:\n\n";
-      }
+      const promptText = buildPrompt();
+      const contentsPayload = uploadedFile
+        ? [
+            {
+              inlineData: {
+                mimeType: uploadedFile.mimeType,
+                data: uploadedFile.base64Data,
+              },
+            },
+            promptText,
+          ]
+        : promptText;
 
       for (const modelName of models) {
         try {
           const response = await ai.models.generateContent({
             model: modelName,
-            contents: promptInstruction + text,
+            contents: contentsPayload,
           });
 
           if (response && response.text) {
@@ -364,11 +358,13 @@ function App() {
   const clearAll = () => {
     handleStopSpeech();
     setText("");
+    setUploadedFile(null);
     setSummary("");
-    setFileName("");
-    setOcrProgress("");
     setError(null);
     setCopied(false);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = "";
+    }
   };
 
   if (showTeamPage) {
@@ -388,7 +384,7 @@ function App() {
               </div>
               <ul className="list-disc list-inside text-sm text-purple-100 font-semibold space-y-2 pl-2">
                 <li>Web Application Development</li>
-                <li>Generative AI & OCR Integration</li>
+                <li>Multimodal AI & Document Vision</li>
                 <li>User Experience & Interface Design</li>
               </ul>
             </div>
@@ -405,7 +401,7 @@ function App() {
                 </span>
               </div>
               <p className="text-sm text-purple-950/80 font-medium mt-1">
-                Project Lead, Backend Architecture & AI Systems Integration
+                Project Lead, Backend Architecture & Multimodal AI Integration
               </p>
             </div>
 
@@ -449,10 +445,10 @@ function App() {
       <div className="container mx-auto px-4 py-12">
         <div className="text-center mb-10">
           <h1 className="text-4xl md:text-5xl lg:text-6xl font-bold mb-4 bg-gradient-to-r from-purple-600 to-blue-600 bg-clip-text text-transparent flex items-center justify-center gap-3">
-            <IoSparkles className="text-purple-600 hidden sm:block" /> AI Text & Lecture Summarizer
+            <IoSparkles className="text-purple-600 hidden sm:block" /> AI Multimodal Analyzer & Summarizer
           </h1>
-          <p className="text-xl text-base-content/70 font-medium">
-            Powered by Google Gemini AI • Supports Text, PDF & Scanned Images (OCR)
+          <p className="text-lg md:text-xl text-base-content/70 font-medium">
+            Powered by Google Gemini Vision • Smart Analysis for Documents, Passports, PDFs & Text
           </p>
         </div>
 
@@ -461,31 +457,21 @@ function App() {
             <div className="mb-6">
               <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-3 mb-3">
                 <label className="text-lg font-bold flex items-center gap-2 text-base-content">
-                  <HiPencilAlt className="text-purple-600 w-5 h-5" /> Enter Text or Upload Lecture
+                  <HiPencilAlt className="text-purple-600 w-5 h-5" /> Upload Document/Image or Enter Text
                 </label>
                 <div className="flex flex-wrap gap-2">
                   <input
                     type="file"
                     ref={fileInputRef}
                     onChange={handleFileUpload}
-                    accept=".pdf,.txt,.md,.png,.jpg,.jpeg,.webp,application/pdf,text/plain,image/*"
+                    accept=".pdf,.txt,.md,.csv,.png,.jpg,.jpeg,.webp,application/pdf,text/plain,image/*"
                     className="hidden"
                   />
                   <button
                     onClick={() => fileInputRef.current?.click()}
-                    disabled={fileLoading}
                     className="btn btn-sm btn-secondary gap-1"
                   >
-                    {fileLoading ? (
-                      <>
-                        <span className="loading loading-spinner loading-xs"></span>
-                        Reading...
-                      </>
-                    ) : (
-                      <>
-                        <HiUpload className="w-4 h-4" /> Upload PDF / Image / TXT
-                      </>
-                    )}
+                    <HiUpload className="w-4 h-4" /> Upload PDF / Photo / ID
                   </button>
 
                   <button
@@ -495,48 +481,71 @@ function App() {
                     <HiClipboard className="w-4 h-4" /> Paste Text
                   </button>
 
-                  {text && (
+                  {(text || uploadedFile) && (
                     <button
                       onClick={clearAll}
                       className="btn btn-sm btn-outline btn-error gap-1"
                     >
-                      <HiTrash className="w-4 h-4" /> Clear
+                      <HiTrash className="w-4 h-4" /> Clear All
                     </button>
                   )}
                 </div>
               </div>
 
-              {ocrProgress && (
-                <div className="mb-3 px-3 py-2 bg-blue-50 border border-blue-200 rounded-lg text-xs font-semibold text-blue-700 flex items-center gap-2">
-                  <span className="loading loading-spinner loading-xs"></span>
-                  <span>{ocrProgress}</span>
-                </div>
-              )}
-
-              {fileName && !ocrProgress && (
-                <div className="mb-3 px-3 py-1.5 bg-purple-50 border border-purple-200 rounded-lg text-xs font-semibold text-purple-700 flex items-center gap-2">
-                  <HiDocumentText className="w-4 h-4 shrink-0" />
-                  <span>Loaded file: {fileName}</span>
+              {uploadedFile && (
+                <div className="mb-4 p-4 bg-purple-50 border border-purple-200 rounded-xl flex items-center justify-between gap-4 shadow-sm">
+                  <div className="flex items-center gap-3 overflow-hidden">
+                    {uploadedFile.previewUrl ? (
+                      <img
+                        src={uploadedFile.previewUrl}
+                        alt="Uploaded preview"
+                        className="w-16 h-16 object-cover rounded-lg border border-purple-300 shrink-0"
+                      />
+                    ) : (
+                      <div className="w-14 h-14 bg-purple-200 text-purple-800 rounded-lg flex items-center justify-center shrink-0">
+                        <HiDocumentText className="w-8 h-8" />
+                      </div>
+                    )}
+                    <div className="overflow-hidden">
+                      <p className="font-bold text-purple-900 text-sm truncate">
+                        {uploadedFile.name}
+                      </p>
+                      <p className="text-xs text-purple-700 mt-0.5 flex items-center gap-1">
+                        <HiPhotograph className="w-3.5 h-3.5" /> Ready for Gemini Vision AI ({uploadedFile.sizeKB} KB)
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    onClick={removeUploadedFile}
+                    className="btn btn-xs btn-circle btn-ghost text-error"
+                    title="Remove file"
+                  >
+                    <HiX className="w-4 h-4" />
+                  </button>
                 </div>
               )}
 
               <textarea
-                className="textarea textarea-bordered w-full h-48 text-base focus:outline-none focus:border-purple-500"
-                placeholder="Paste your article here, or upload a PDF lecture, scanned document, or image (at least 50 characters)..."
+                className="textarea textarea-bordered w-full h-40 text-base focus:outline-none focus:border-purple-500"
+                placeholder={
+                  uploadedFile
+                    ? "Optional: Add specific instructions for the uploaded file (e.g., 'Extract passport details', 'Summarize in Arabic', 'Explain this diagram')..."
+                    : "Paste your text here, or click 'Upload PDF / Photo / ID' above to analyze scanned documents, passports, or lectures..."
+                }
                 value={text}
                 onChange={(e) => setText(e.target.value)}
                 dir="auto"
               ></textarea>
 
-              <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 text-xs text-base-content/60 mt-2 font-medium">
+              <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-3 text-xs text-base-content/60 mt-3 font-medium">
                 <span>
                   {countWords(text)} {pluralize(countWords(text), "word", "words")} ·{" "}
                   {countSentences(text)}{" "}
                   {pluralize(countSentences(text), "sentence", "sentences")}
                 </span>
 
-                <div className="flex items-center gap-2">
-                  <span className="font-semibold text-base-content/70">Mode:</span>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="font-semibold text-base-content/70 mr-1">Mode:</span>
                   <button
                     type="button"
                     onClick={() => setSummaryMode("standard")}
@@ -544,7 +553,7 @@ function App() {
                       summaryMode === "standard" ? "btn-primary" : "btn-ghost"
                     }`}
                   >
-                    Standard Summary
+                    Summary
                   </button>
                   <button
                     type="button"
@@ -554,6 +563,15 @@ function App() {
                     }`}
                   >
                     Lecture Notes
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSummaryMode("document")}
+                    className={`btn btn-xs ${
+                      summaryMode === "document" ? "btn-primary" : "btn-ghost"
+                    }`}
+                  >
+                    Smart Scan & Extract
                   </button>
                 </div>
 
@@ -569,19 +587,25 @@ function App() {
             )}
 
             <button
-              onClick={summarizeText}
-              disabled={loading || fileLoading || !text.trim()}
+              onClick={analyzeOrSummarize}
+              disabled={loading || (!text.trim() && !uploadedFile)}
               className="btn btn-primary w-full text-lg bg-gradient-to-r from-purple-600 to-blue-600 border-none hover:from-purple-700 hover:to-blue-700 text-white shadow-lg"
             >
               {loading ? (
                 <>
                   <span className="loading loading-spinner loading-md"></span>
-                  Summarizing...
+                  Analyzing with Gemini Vision...
                 </>
               ) : (
                 <>
                   <IoSparkles className="w-5 h-5" />{" "}
-                  {summaryMode === "lecture" ? "Summarize Lecture" : "Summarize Text"}
+                  {uploadedFile
+                    ? "Analyze & Extract File"
+                    : summaryMode === "lecture"
+                    ? "Summarize Lecture"
+                    : summaryMode === "document"
+                    ? "Extract & Analyze"
+                    : "Summarize Text"}
                 </>
               )}
             </button>
@@ -591,7 +615,11 @@ function App() {
                 <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 mb-4">
                   <h2 className="text-xl font-bold text-purple-900 flex items-center gap-2">
                     <IoSparkles className="text-purple-600" />{" "}
-                    {summaryMode === "lecture" ? "Lecture Key Takeaways" : "AI Summary"}
+                    {summaryMode === "document"
+                      ? "Extracted Document Details"
+                      : summaryMode === "lecture"
+                      ? "Lecture Key Takeaways"
+                      : "AI Summary"}
                   </h2>
                   <div className="flex gap-2">
                     <button
